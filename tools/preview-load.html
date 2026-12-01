@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Preview Load</title>
+<style>
+  :root{--bg:#fff;--fg:#1f2937;--muted:#6b7280;--line:#d1d5db}
+  @media (prefers-color-scheme:dark){:root{--bg:#111827;--fg:#e5e7eb;--muted:#9ca3af;
+    --line:#374151}}
+  body{background:var(--bg);color:var(--fg);font:14px/1.45 -apple-system,system-ui,sans-serif;
+    margin:0;padding:16px;max-width:760px}
+  h1{font-size:20px;margin:0 0 4px}p{color:var(--muted)}
+  label{display:block;margin:12px 0 4px;font-weight:600}
+  button{font:inherit;padding:8px 12px;margin:8px 8px 0 0;border:1px solid var(--line);
+    border-radius:6px;background:transparent;color:inherit;cursor:pointer}
+  #out{margin-top:12px;white-space:pre-line}
+</style>
+</head>
+<body>
+<h1>Preview load</h1>
+<p>Puts a copy of a player's saved games and profile into this preview copy of the app, so new
+report screens can be looked at with real data before anything is committed. Works only on
+port 8766, which keeps its saved data apart from the harness (port 8765) and the live app.
+Nothing is sent anywhere.</p>
+<label for="file">Preview file (.json, saved from the live app)</label>
+<input id="file" type="file" accept=".json,.txt">
+<div>
+<button id="clear" type="button">Clear this port's app cache</button>
+<button id="open" type="button">Open the app</button>
+</div>
+<div id="out"></div>
+<script>
+(function(){
+  'use strict';
+  var out=document.getElementById('out');
+  if(!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)||location.port!=='8766'){
+    out.textContent='This page runs only on localhost port 8766.';
+    document.querySelectorAll('input,button').forEach(function(e){e.disabled=true;});
+    return;
+  }
+  document.getElementById('file').addEventListener('change',function(ev){
+    var file=ev.target.files[0];if(!file) return;
+    file.text().then(function(text){
+      var d=JSON.parse(text),hist=Array.isArray(d)?d:d.history,prof=Array.isArray(d)?null:d.profile;
+      if(!Array.isArray(hist)) throw new Error('No list of games in the file.');
+      localStorage.setItem('pitchseq-game-history',JSON.stringify(hist));
+      if(prof) localStorage.setItem('pitchseq-pitcher-profile',JSON.stringify(prof));
+      if(!localStorage.getItem('pitchseq-mode')) localStorage.setItem('pitchseq-mode','individual');
+      Object.keys(localStorage).filter(function(k){return k.indexOf('pitchseq-scout-')===0;})
+        .forEach(function(k){localStorage.removeItem(k);});
+      out.textContent='Loaded '+hist.length+' games'+(prof?' and the profile ('
+        +(prof.ageGroup||'')+', '+(prof.arsenal||[]).join(', ')+')':' (no profile in the file)')
+        +'.\nOld scouting reports on this port were removed; the app rebuilds it from these games.';
+    }).catch(function(e){out.textContent='Could not load the file: '+e.message;});
+  });
+  document.getElementById('clear').addEventListener('click',function(){
+    var jobs=[];
+    if(navigator.serviceWorker) jobs.push(navigator.serviceWorker.getRegistrations()
+      .then(function(rs){return Promise.all(rs.map(function(r){return r.unregister();}));}));
+    if(window.caches) jobs.push(caches.keys().then(function(ks){
+      return Promise.all(ks.map(function(k){return caches.delete(k);}));}));
+    Promise.all(jobs).then(function(){
+      out.textContent='Service workers and caches on port 8766 removed. '
+        +'Open the app and reload once.';
+    });
+  });
+  document.getElementById('open').addEventListener('click',function(){
+    location.href='../index.html';});
+})();
+</script>
+</body>
+</html>

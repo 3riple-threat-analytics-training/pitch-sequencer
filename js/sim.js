@@ -2120,8 +2120,9 @@ function showGameReport(game,title,onClose){
       summaryGrid.appendChild(careerStatBox('HITS PER GAME',careerH,'hRate',hTrend,strengthLabel('hRate',careerH)));
       summaryGrid.appendChild(careerStatBox('RUNS PER GAME',careerR,'runsRate',rTrend,strengthLabel('runsRate',careerR)));
       careerTab.appendChild(summaryGrid);
-      // ML Transparency Section
-      if(window._mlWeights&&window._mlWeights.confidence>=0.10){
+      renderScoutCareer(careerTab,allGames,cLabel); // ML part 5c: the scouting report
+      // ML Transparency Section (old ML; switched off by SCOUT_CAREER_OLD, removed later)
+      if(SCOUT_CAREER_OLD&&window._mlWeights&&window._mlWeights.confidence>=0.10){
         const ml=window._mlWeights;
         const conf=ml.confidence||0;
         const confPct=Math.round(conf*100);
@@ -7148,4 +7149,394 @@ function scoutCeiling(base,sc){
   if(!sc||!sc.on) return base;
   const s=SCOUT_CEILING[typeof batterLevel!=='undefined'?batterLevel:'']||base;
   return (1-sc.share)*base+sc.share*Math.max(base,s);
+}
+// ── ML part 5c: CAREER "WHAT THE BATTER HAS LEARNED" from the scouting report ──
+// Read-only: draws what scoutReportView (ml.js) returns; changes nothing in the game.
+const SCOUT_CAREER_OLD=false; // the old ML section stays in the code until the old ML is removed
+const SC_ROWS=[['TR','TM','TL'],['MR','MM','ML'],['BR','BM','BL']]; // catcher's POV, as the app
+function scEsc(s){return String(s).replace(/[&<>"]/g,function(c){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function scPct(x){return Math.round(100*(x||0))+'%';}
+function scHeightWord(v){return v==='up'?'high':(v==='down'?'low':'in the middle');}
+// "59% of your pitches are low in the zone" etc. (no left/right words; side uses a heat map)
+function scPhrase(t){
+  const p='<b>'+scPct(t.share)+'</b>';
+  if(t.kind==='type') return p+' of your pitches are <b>'+scEsc(t.value)+'</b>';
+  if(t.kind==='height') return p+' of your pitches are <b>'+scHeightWord(t.value)
+    +'</b> in the zone';
+  if(t.kind==='side') return t.value==='M'
+    ?p+' of your pitches are over the <b>middle</b> of the plate'
+    :p+' of your pitches go to <b>one side</b> of the plate';
+  return 'after a <b>'+scEsc(t.key)+'</b>, '+p+' of the time you throw <b>'+scEsc(t.value)+'</b>';
+}
+function scCost(t){
+  const c=t.cost;
+  const where=c.runGames>0&&c.runGames===c.games&&c.innings>0?c.innings+' innings in '+c.games
+    +' games':c.games+' games';
+  const n=function(k,one,many){return k+' '+(k===1?one:many);};
+  return n(c.hits,'hit','hits')+' and '+n(c.runs,'run','runs')+' off '
+    +n(c.pitches,'pitch','pitches')+', across '+where;
+}
+function scMiniMap(dist,size){
+  const vals=[];SC_ROWS.forEach(function(r){r.forEach(function(z){vals.push((dist||{})[z]||0);});});
+  const mx=Math.max.apply(null,vals.concat([0.0001]));
+  return '<div style="display:grid;grid-template-columns:repeat(3,'+size+'px);gap:1px;'
+    +'background:#0f172a;padding:2px;border-radius:3px;">'
+    +vals.map(function(v){return '<div style="height:'+size+'px;background:rgba(34,197,94,'
+      +Math.max(0.08,v/mx).toFixed(2)+');"></div>';}).join('')+'</div>';
+}
+function scSub(text){
+  return '<div style="font-size:9px;color:#92400e;font-weight:700;letter-spacing:1px;'
+    +'margin:10px 0 4px 0;text-transform:uppercase;">'+text+'</div>';
+}
+function scTellRow(t,withCount){
+  const left=withCount?'<div style="font-size:10px;font-weight:700;color:#0c4a6e;min-width:44px;">'
+    +(t.kind==='sequence'?'':scEsc(t.key))+'</div>':'';
+  const base=t.lift!==null&&t.lift!==undefined?' <span style="color:#64748b;">(overall '
+    +scPct(t.share-t.lift)+')</span>':'';
+  const flag=t.counts?'':'<div style="font-size:8px;color:#64748b;">mostly from one game · '
+    +'not ranked</div>';
+  const map=t.kind==='side'&&t.map?scMiniMap(t.map,9):'';
+  return '<div style="display:flex;gap:8px;align-items:center;padding:5px 6px;margin-bottom:4px;'
+    +'border-radius:4px;background:#fff1f0;">'+left
+    +'<div style="flex:1;"><div style="font-size:9px;color:#0c4a6e;">'+scPhrase(t)+base+'</div>'
+    +'<div style="font-size:8px;color:#991b1b;font-weight:700;">'+scCost(t)+'</div>'+flag+'</div>'
+    +map+'</div>';
+}
+function scTakeaway(V,overall){
+  const top=V.tells.filter(function(t){return t.counts;})[0];
+  if(top) return 'The batter reads you best '+(top.kind==='sequence'?'':'on '+scEsc(top.key)+': ')
+    +scPhrase(top)+'.';
+  if(overall.length) return 'The batter reads you from your overall mix: '
+    +overall.map(scPhrase).join(' and ')+'. No single count gives you away more than that.';
+  return 'The batter can\'t read you much better than a blind guess. Keep mixing.';
+}
+// One entry per row of V.overTime (row i is game i+1 of the same sorted list): innings and
+// hits + runs per inning, plus the 5-game average weighted by innings (Rafael, Dec 1).
+function scGameRows(V,allGames){
+  const gs=(allGames||[]).filter(scoutHasData).slice()
+    .sort(function(a,b){return (a.date||0)-(b.date||0);}).slice(-SCOUT_MAX_GAMES);
+  const G=V.overTime.map(function(r,i){const g=gs[i+1]||{},inn=g.innings||0;
+    return {inn:inn,hr:(g.hits||0)+(g.runsAllowed||0),dmg:inn>0?((g.hits||0)
+      +(g.runsAllowed||0))/inn:null};});
+  G.forEach(function(x,i){let a=0,b=0;G.slice(Math.max(0,i+1-VIEW_SMOOTH),i+1)
+    .forEach(function(y){a+=y.hr;b+=y.inn;});x.dmgAvg=b>0?a/b:null;});
+  return G;
+}
+// One dark panel (Rafael, Dec 1): top, how well the batter read his pitches (green, pitch type
+// or location); legend in between; bottom, same games, hits + runs per inning (yellow).
+function scChart(rows,G,W,mode){
+  const k=mode==='loc'?'locAvg':'typeAvg',k1=mode==='loc'?'loc':'type';
+  const pts=rows.filter(function(r){return r[k]!==null;});
+  if(pts.length<2) return '<div style="font-size:11px;color:#94a3b8;">'
+    +'The chart starts after 5 games.</div>';
+  W=Math.max(260,Math.round(W||300));
+  // scale by the 5-game line; a rare high single game sits at the top edge (Rafael, Dec 1)
+  const H=120,X0=30,mx=Math.max(20,Math.ceil(Math.max.apply(null,rows.map(function(r){
+    return r[k]||0;}))*100/10)*10);
+  const x=function(i){return (X0+i*(W-X0-6)/Math.max(1,rows.length-1)).toFixed(1);};
+  const y=function(v){return (H-8-Math.min(mx,Math.max(0,100*v))*(H-16)/mx).toFixed(1);};
+  const axis=function(yy,label){return '<line x1="'+X0+'" y1="'+yy+'" x2="'+(W-6)+'" y2="'+yy
+    +'" stroke="#1e293b"/><text x="0" y="'+(+yy+4)+'" font-size="10" fill="#94a3b8">'+label
+    +'</text>';};
+  // game numbers on the shared x-axis (Rafael, Dec 1): row i is game i+2 (G1 = first game),
+  // a tick every 5, 10, 20 or 50 games so labels stay about 60 px apart
+  const step=[5,10,20,50,100].filter(function(t){
+    return t*(W-X0-6)/Math.max(1,rows.length-1)>=60;})[0]||100;
+  const ticks=rows.map(function(r,i){return i;}).filter(function(i){return (i+2)%step===0;});
+  const guides=function(h){return ticks.map(function(i){return '<line x1="'+x(i)+'" y1="0" x2="'
+    +x(i)+'" y2="'+h+'" stroke="#1e293b" stroke-dasharray="2 3"/>';}).join('');};
+  const title=function(color,t,sub){return '<div style="font-size:11px;font-weight:700;'
+    +'letter-spacing:1px;color:'+color+';">'+t+'</div><div style="font-size:11px;color:#94a3b8;'
+    +'margin-bottom:4px;">'+sub+'</div>';};
+  const mark=function(m,t){return '<span style="display:inline-flex;gap:6px;align-items:center;'
+    +'margin-right:14px;">'+m+t+'</span>';};
+  let s=title('#4ade80','HOW WELL THE BATTER READ YOUR '+(mode==='loc'?'LOCATIONS':'PITCH TYPES'),
+    'Could he guess it from your earlier games? Higher = easier to read. 0% = no better than '
+    +'a blind guess.')
+    +'<svg width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'" role="img" '
+    +'aria-label="How well the batter read your pitches, game by game">'+guides(H);
+  [0,mx/2,mx].forEach(function(v){s+=axis(y(v/100),Math.round(v)+'%');});
+  rows.forEach(function(r,i){if(r[k1]===null||r[k1]===undefined) return;
+    const rad=Math.min(7,2+0.9*((G[i]&&G[i].inn)||1));
+    s+='<circle cx="'+x(i)+'" cy="'+y(r[k1])+'" r="'+rad.toFixed(1)
+      +'" fill="#cbd5e1" opacity="0.85"/>';});
+  s+='<polyline points="'+rows.map(function(r,i){return r[k]===null?null:x(i)+','+y(r[k]);})
+    .filter(Boolean).join(' ')+'" fill="none" stroke="#22c55e" stroke-width="3"/></svg>'
+    +'<div style="border-top:1px solid #1e293b;border-bottom:1px solid #1e293b;padding:6px 0;'
+    +'margin:6px 0;font-size:11px;color:#cbd5e1;line-height:1.8;">'
+    +mark('<span style="width:18px;height:3px;background:#22c55e;"></span>','How readable ('
+      +VIEW_SMOOTH+'-game average)')
+    +mark('<span style="width:10px;height:10px;border-radius:50%;background:#cbd5e1;"></span>',
+      'One game; bigger dot = longer outing')
+    +mark('<span style="width:18px;height:3px;background:#facc15;"></span>','Hits + runs per '
+      +'inning ('+VIEW_SMOOTH+'-game average)')+'</div>';
+  const H2=80,dm=Math.max(1,Math.ceil(Math.max.apply(null,G.map(function(g){
+    return g.dmgAvg||0;}))));
+  const y2=function(v){return (H2-8-Math.min(dm,Math.max(0,v))*(H2-16)/dm).toFixed(1);};
+  s+=title('#facc15','HOW THE BATTER DID AGAINST YOUR PITCHES','Hits + runs per inning, same '
+    +'games. Higher = more damage.')
+    +'<svg width="'+W+'" height="'+(H2+16)+'" viewBox="0 0 '+W+' '+(H2+16)+'" role="img" '
+    +'aria-label="Hits and runs per inning, game by game">'+guides(H2);
+  [0,dm/2,dm].forEach(function(v){s+=axis(y2(v),(Math.round(v*10)/10).toString());});
+  ticks.forEach(function(i){s+='<text x="'+x(i)+'" y="'+(H2+12)+'" font-size="10" '
+    +'fill="#94a3b8" text-anchor="middle">G'+(i+2)+'</text>';});
+  s+='<polyline points="'+G.map(function(g,i){return g.dmgAvg===null?null:x(i)+','+y2(g.dmgAvg);})
+    .filter(Boolean).join(' ')+'" fill="none" stroke="#facc15" stroke-width="3"/></svg>'
+    +'<div style="font-size:11px;color:#94a3b8;text-align:center;">Game (oldest → newest)</div>';
+  return s;
+}
+// The last 10 games of 2+ innings in four boxes, split at his own middle (median) values.
+function scBoxes(rows,G){
+  const med=function(a){const b=a.slice().sort(function(p,q){return p-q;});
+    return b.length?b[Math.floor((b.length-1)/2)]:0;};
+  const E=[];rows.forEach(function(r,i){const g=G[i]||{};
+    const rd=[r.type,r.loc].filter(function(v){return v!==null&&v!==undefined;});
+    if(g.inn>=2&&g.dmg!==null&&rd.length) E.push({read:rd.reduce(function(a,b){return a+b;},0)
+      /rd.length,dmg:g.dmg});});
+  let h='<div style="font-size:11px;color:#475569;margin:2px 0 4px 0;">'
+    +'Your last 10 games of 2+ innings:</div>';
+  if(E.length<4) return h+'<div style="font-size:11px;color:#475569;">Needs at least 4 games of '
+    +'2+ innings.</div>';
+  const mr=med(E.map(function(e){return e.read;})),md=med(E.map(function(e){return e.dmg;}));
+  const c={hf:0,hm:0,ef:0,em:0};
+  E.slice(-10).forEach(function(e){c[(e.read<=mr?'h':'e')+(e.dmg<=md?'f':'m')]++;});
+  const b=function(n,bg,fg,title,text){return '<div style="background:'+bg+';color:'+fg
+    +';border-radius:6px;padding:8px;font-size:11px;line-height:1.4;"><b>'+title+' · '+n
+    +(n===1?' game':' games')+'</b><br>'+text+'</div>';};
+  return h+'<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;">'
+    +b(c.hf,'#dcfce7','#166534','Hard to read, few hits','Mixing well and it worked')
+    +b(c.hm,'#fef3c7','#92400e','Hard to read, many hits',
+      'All over the place, or mixing because nothing worked')
+    +b(c.ef,'#f1f5f9','#475569','Easy to read, few hits','Predictable but getting away with it')
+    +b(c.em,'#fee2e2','#991b1b','Easy to read, many hits','Predictable and punished')
+    +'</div><div style="font-size:10px;color:#64748b;margin-top:4px;">Split at your own middle '
+    +'values across your games of 2+ innings. Moving together doesn\'t prove one caused the '
+    +'other.</div>';
+}
+function scChartNote(rows){
+  const r=rows.filter(function(x){return x.typeAvg!==null;});
+  if(r.length<2) return '';
+  const now=r[r.length-1],peak=r.reduce(function(a,b){return b.typeAvg>a.typeAvg?b:a;});
+  const d=new Date(peak.date);
+  return '<b>What it means:</b> your pitch-type read is '+scPct(now.typeAvg)
+    +' now; its highest was '
+    +scPct(peak.typeAvg)+' ('+(d.getMonth()+1)+'/'+d.getDate()+'). '
+    +(now.typeAvg<peak.typeAvg-0.05?'The batter reads you less than he did then.'
+      :'Mix more to bring it down.');
+}
+// Heat maps for all 12 counts: green = where you throw, white dots = more hits than usual.
+function scMaps(V,view,pk){
+  // bigger cards and text (Rafael, Dec 1): 6 per row on a laptop, 2 per row on a phone
+  let h='<div style="display:grid;'
+    +'grid-template-columns:repeat(auto-fill,minmax(min(210px,46%),1fr));gap:8px;">';
+  VIEW_COUNTS.forEach(function(c){
+    const m=((V.maps[c]||{})[pk])||{};
+    let mx=0,mxH=0,topN=null,topH=null,cn=0,ch=0;
+    Object.keys(m).forEach(function(z){cn+=m[z].n;ch+=m[z].hits;});
+    const avg=cn?ch/cn:0; // his hit rate in this count (all spots)
+    // a dot only where the hit rate is above his average in this count (Rafael, Dec 1)
+    const dotOK=function(v){return v.n>=5&&v.hits>0&&v.hits/v.n>avg;};
+    SC_ROWS.forEach(function(r){r.forEach(function(z){const v=m[z]||{n:0,hits:0};
+      if(v.n>mx){mx=v.n;topN=z;}if(dotOK(v)&&v.hits>mxH){mxH=v.hits;topH=z;}});});
+    const hot=topN&&topN===topH&&mxH>=2;
+    const star=V.tells.some(function(t){return t.counts&&t.key===c;})?' ★':'';
+    const mix={};Object.keys(V.maps[c]||{}).forEach(function(k){if(k==='*') return;
+      Object.keys(V.maps[c][k]).forEach(function(z){mix[k]=(mix[k]||0)+V.maps[c][k][z].n;});});
+    const tot=Object.keys(mix).reduce(function(a,k){return a+mix[k];},0);
+    const mixTxt=Object.keys(mix).sort(function(a,b){return mix[b]-mix[a];}).slice(0,3)
+      .map(function(k){return k+' '+Math.round(100*mix[k]/(tot||1));}).join(' · ');
+    const few=cn<20; // few pitches: faded, so one pitch doesn't read as a habit (Rafael, Dec 1)
+    // few pitches: dashed border, dimmer boxes and a label, card stays dark (Rafael, Dec 1)
+    h+='<div style="background:#0f172a;border:1px '+(few?'dashed #64748b':'solid '
+      +(hot?'#dc2626':'#1e293b'))+';border-radius:6px;padding:6px;">'
+      +'<div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;'
+      +'margin-bottom:4px;'
+      +'color:#e2e8f0;"><span>'+c+'</span><span style="color:#fbbf24;">'+star+'</span></div>'
+      +(few?'<div style="font-size:11px;color:#facc15;margin-bottom:4px;">Only '+cn
+        +(cn===1?' pitch':' pitches')+' — not a habit yet</div>':'')
+      +'<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:1px;">';
+    SC_ROWS.forEach(function(r){r.forEach(function(z){
+      const v=m[z]||{n:0,hits:0},a=(view==='hit'?0.08:Math.max(0.08,mx?v.n/mx:0))*(few?0.5:1);
+      const dot=view!=='throw'&&dotOK(v)?Math.round(8+14*v.hits/Math.max(1,mxH))+'px':'0';
+      h+='<div style="height:34px;background:rgba(34,197,94,'+a.toFixed(2)+');display:flex;'
+        +'align-items:center;justify-content:center;"><div style="width:'+dot+';height:'+dot+';'
+        +'border-radius:50%;background:#fff;border:'+(dot==='0'?'0':'1.5px solid #0f172a')
+        +';"></div></div>';
+    });});
+    h+='</div><div style="font-size:11px;color:#cbd5e1;margin-top:4px;">'
+      +cn+(cn===1?' pitch':' pitches')+'</div>'
+      +'<div style="font-size:11px;color:#cbd5e1;">'+(tot?scEsc(mixTxt):'no pitches')+'</div>'
+      +(hot?'<div style="font-size:11px;color:#fca5a5;font-weight:700;">'
+        +'most-used spot = most hits</div>'
+        :'')+'</div>';
+  });
+  return h+'</div>';
+}
+function renderScoutCareer(careerTab,allGames,cLabel){
+  try{
+    if(typeof scoutReportView!=='function') return;
+    const prof=typeof getProfile==='function'?getProfile():null;
+    const ars=prof&&Array.isArray(prof.arsenal)?prof.arsenal:[];
+    const id=typeof currentPlayerId==='function'?currentPlayerId():null;
+    let R=null;
+    try{R=JSON.parse(localStorage.getItem('pitchseq-scout-'+id)||'null');}catch(e){R=null;}
+    if(!R||!R.tables) R=buildScoutingReport(allGames,ars);
+    const V=scoutReportView(allGames,R,ars);
+    const P=V.predictability||{};
+    cLabel('WHAT THE BATTER HAS LEARNED');
+    const wrap=document.createElement('div'); // full width, like the rest of CAREER (Dec 1)
+    careerTab.appendChild(wrap);
+    const box=document.createElement('div');
+    wrap.appendChild(box);
+    const overall=V.overall.filter(function(t){return t.edge>=VIEW_MIN_EDGE;});
+    let h='<div style="background:#fff8f0;border:2px solid #92400e;border-radius:8px;padding:12px;'
+      +'margin-bottom:10px;'+(V.enough?'':'opacity:0.55;')+'">'
+      +'<div style="font-family:\'Bebas Neue\',sans-serif;font-size:16px;color:#92400e;'
+      +'letter-spacing:2px;margin-bottom:6px;">HOW READABLE YOU ARE</div>'
+      +'<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center;">';
+    [['PITCH TYPE READ',P.type,'from your mix: '+scPct(Math.max(0,P.fromMixType||0))],
+     ['LOCATION READ',P.loc,'from your mix: '+scPct(Math.max(0,P.fromMixLoc||0))],
+     ['REPORT TRUST',V.trust,V.games+' games']].forEach(function(b){
+      h+='<div><div style="font-family:\'Bebas Neue\',sans-serif;font-size:26px;color:#92400e;">'
+        +scPct(Math.max(0,b[1]||0))+'</div><div style="font-size:8px;color:#92400e;font-weight:700;'
+        +'letter-spacing:1px;">'+b[0]+'</div><div style="font-size:8px;color:#64748b;">'+b[2]
+        +'</div></div>';
+    });
+    h+='</div><div style="font-size:10px;color:#0c4a6e;font-weight:700;line-height:1.5;'
+      +'margin-top:8px;">'
+      +(V.enough?scTakeaway(V,overall):'Not enough data yet. The report needs about '
+        +Math.round(VIEW_ENOUGH_TRUST*SCOUT_TRUST_PITCHES)+' pitches to be trusted.')
+      +'</div></div>';
+    if(V.enough){
+      h+=scSub('YOUR OVERALL HABITS');
+      h+=overall.length?overall.map(function(t){return scTellRow(t,false);}).join('')
+        :'<div style="font-size:9px;color:#166534;font-weight:700;">'
+          +'✓ No overall habit stands out: '
+          +'your mix is hard to read.</div>';
+      h+=scSub('COUNTS THAT GIVE YOU AWAY');
+      h+=V.tells.length?V.tells.map(function(t){return scTellRow(t,true);}).join('')
+        :'<div style="font-size:9px;color:#0c4a6e;">None right now. No count is more predictable '
+          +'than your overall habits.</div>';
+      h+='<div style="font-size:8px;color:#64748b;margin-top:2px;">A count shows up when it is '
+        +Math.round(100*VIEW_MIN_LIFT)+'+ points above your overall habit, with '+VIEW_MIN_PITCHES
+        +'+ pitches across '+VIEW_MIN_GAMES+'+ games. Runs are counted from '+V.runGames
+        +' games with pitch-by-pitch detail.</div>';
+    }
+    const G=scGameRows(V,allGames);
+    // boxes first (the takeaway), then one dark panel with both charts (Rafael, Dec 1)
+    h+=scSub('GAME BY GAME: DID BEING READABLE COST YOU?')+scBoxes(V.overTime,G)
+      +'<div style="background:#0f172a;border-radius:10px;padding:12px;margin-top:10px;">'
+      +'<div data-sc-mode style="display:flex;gap:6px;margin-bottom:10px;"></div>'
+      +'<div data-sc-chart></div></div>'
+      +'<div style="font-size:11px;color:#0c4a6e;line-height:1.6;margin-top:6px;">'
+      +'<b>How to read it:</b> when the green line and the yellow line climb together, the '
+      +'batter read you and made you pay. When both drop, mixing it up worked.</div>'
+      +'<div style="font-size:11px;color:#0c4a6e;line-height:1.5;margin-top:4px;">'
+      +scChartNote(V.overTime)+'</div>';
+    box.innerHTML=h;
+    // the chart is drawn at the panel's real width, and again when the width changes
+    const chartBox=box.querySelector('[data-sc-chart]');
+    const modeBox=box.querySelector('[data-sc-mode]');
+    let mode='type';
+    const drawChart=function(){const w=chartBox.clientWidth;
+      if(w>0) chartBox.innerHTML=scChart(V.overTime,G,w,mode);};
+    const drawMode=function(){modeBox.innerHTML=[['type','Pitch type'],['loc','Location']]
+      .map(function(m){const on=m[0]===mode;return '<button data-m="'+m[0]+'" style="'
+        +'min-height:30px;padding:0 12px;font-size:11px;font-weight:700;border-radius:4px;'
+        +'cursor:pointer;'
+        +(on?'background:#22c55e;color:#0f172a;border:1px solid #22c55e;'
+          :'background:transparent;color:#cbd5e1;border:1px solid #334155;')+'">'+m[1]
+        +'</button>';}).join('');};
+    modeBox.addEventListener('click',function(e){const b=e.target.closest('button[data-m]');
+      if(!b) return;mode=b.dataset.m;drawMode();drawChart();});
+    drawMode();
+    if(typeof ResizeObserver==='function') new ResizeObserver(drawChart).observe(chartBox);
+    else chartBox.innerHTML=scChart(V.overTime,G,300,mode);
+    drawChart();
+    if(!V.enough) return;
+    // Heat maps with buttons (Rafael, Nov 25): Both / Where you throw / Where they hit + pitch
+    const mapsBox=document.createElement('div');
+    wrap.appendChild(mapsBox);
+    let view='both',pk='*';
+    const pitches=['*'].concat(Object.keys(V.maps['*']||{}).filter(function(k){return k!=='*';}));
+    const btn=function(label,on,val,kind){
+      return '<button data-k="'+kind+'" data-v="'+scEsc(val)+'" style="flex:1;min-height:30px;'
+        +'font-size:9px;font-weight:700;border-radius:4px;border:1px solid #92400e;'
+        +'background:'+(on?'#92400e':'#fff')+';color:'+(on?'#fff':'#92400e')+';">'
+        +scEsc(label)+'</button>';
+    };
+    const draw=function(){
+      mapsBox.innerHTML=scSub('WHERE YOU THROW · WHERE THEY HIT')
+        +'<div style="display:flex;gap:4px;margin-bottom:4px;">'
+        +btn('Both',view==='both','both','view')
+        +btn('Where you throw',view==='throw','throw','view')
+        +btn('Where they hit',view==='hit','hit','view')+'</div>'
+        +'<div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;">'
+        +pitches.map(function(p){return btn(p==='*'?'All':p,pk===p,p,'pk');}).join('')+'</div>'
+        +scMaps(V,view,pk)
+        +'<div style="font-size:11px;color:#475569;margin-top:6px;line-height:1.5;">'
+        +'Catcher\'s view, inner zone. Green: where you throw (brighter = more). '
+        +'White dots: spots where they hit you more than usual in that count (5+ pitches; '
+        +'bigger = more hits). Dashed: under 20 pitches. ★ a count that gives you away.</div>';
+    };
+    mapsBox.addEventListener('click',function(e){
+      const b=e.target.closest('button[data-k]');if(!b) return;
+      if(b.dataset.k==='view') view=b.dataset.v; else pk=b.dataset.v;
+      draw();
+    });
+    draw();
+    // Patterns only you see, speed, coaching
+    const rest=document.createElement('div');
+    wrap.appendChild(rest);
+    let r=scSub('PATTERNS ONLY YOU SEE')
+      +'<div style="font-size:8px;color:#64748b;margin-bottom:4px;">'
+      +'Where your next pitch goes after '
+      +'the last ones. The batter doesn\'t use these; they\'re for you.</div>';
+    const seq=(R.habits||[]).filter(function(x){return /^after /.test(x.what)&&
+      /(up|down|middle)/.test(x.what)&&!/side/.test(x.what);});
+    if(V.ordered<10) r+='<div style="font-size:9px;color:#0c4a6e;">Not enough pitch-by-pitch games '
+      +'yet ('+V.ordered+' of '+V.games+'). Newer games record every pitch in order, '
+      +'so this fills in '
+      +'as you play.</div>';
+    else if(!seq.length) r+='<div style="font-size:9px;color:#166534;font-weight:700;">✓ No '
+      +'location pattern from pitch to pitch.</div>';
+    else seq.slice(0,4).forEach(function(x){
+      r+='<div style="font-size:9px;color:#0c4a6e;padding:4px 6px;margin-bottom:3px;'
+        +'background:#f0f9ff;border-radius:4px;">'+scEsc(x.what.replace(/\bup\b/g,'high')
+        .replace(/\bdown\b/g,'low'))+' ('+scPct(x.p)+')</div>';});
+    const sp=Object.keys(V.speeds).sort(function(a,b){return V.speeds[b].avg-V.speeds[a].avg;});
+    if(sp.length){
+      r+=scSub('SPEED')+'<div style="display:flex;gap:4px;flex-wrap:wrap;">'
+        +sp.map(function(k){return '<div style="flex:1;min-width:48px;background:#f0f9ff;'
+          +'border:1px solid #7dd3fc;border-radius:4px;padding:4px;text-align:center;">'
+          +'<div style="font-family:\'Bebas Neue\',sans-serif;font-size:18px;color:#0c4a6e;">'
+          +V.speeds[k].avg.toFixed(1)+'</div><div style="font-size:8px;color:#0c4a6e;'
+          +'font-weight:700;">'+scEsc(k)+'</div></div>';}).join('')+'</div>';
+      if(sp.length>1) r+='<div style="font-size:9px;color:#0c4a6e;margin-top:4px;">Fastest to '
+        +'slowest: <b>'+(V.speeds[sp[0]].avg-V.speeds[sp[sp.length-1]].avg).toFixed(1)
+        +' mph</b> apart ('+scEsc(sp[0])+' vs '+scEsc(sp[sp.length-1])+').</div>';
+    }
+    const recs=[];
+    overall.forEach(function(t){
+      if(t.kind==='height') recs.push(scPct(t.share)+' of your pitches are '+scHeightWord(t.value)
+        +'. Mix in more '+['high','middle','low'].filter(function(w){
+          return w!==scHeightWord(t.value).replace('in the ','');}).join(' and ')
+        +' pitches so he can\'t sit '+scHeightWord(t.value)+'.');
+      if(t.kind==='type'){const others=sp.filter(function(k){return k!==t.value;});
+        recs.push(scPct(t.share)+' of your pitches are '+t.value+'. Use your '
+          +(others.length?others.join(', '):'other pitches')+' more, in every count.');}
+      if(t.kind==='side') recs.push('Most of your pitches go to the same part of the plate. Use '
+        +'the whole width of the zone.');
+    });
+    V.tells.filter(function(t){return t.counts;}).slice(0,2).forEach(function(t){
+      recs.push((t.kind==='sequence'?'After a '+t.key:'On '+t.key)+', change it up: right now '
+        +scPhrase(t).replace(/<[^>]+>/g,'')+'.');
+    });
+    if(!recs.length) recs.push('Good variety overall. Keep mixing your pitches and spots.');
+    r+=scSub('COACHING')+recs.map(function(x){return '<div style="font-size:9px;color:#0c4a6e;'
+      +'font-weight:600;margin-bottom:5px;padding:4px 6px;border-left:3px solid #0c4a6e;'
+      +'background:#f0f9ff;line-height:1.5;">→ '+x+'</div>';}).join('');
+    rest.innerHTML=r;
+  }catch(e){console.warn('Scouting report section not drawn:',e);}
 }
