@@ -722,3 +722,245 @@ function updateScoutingReport(){
     return r;
   }catch(e){console.warn('Scouting report not built:',e);return null;}
 }
+// ── ML part 5b: what the report screens show (read-only; ml-scouting-design.md §7–8) ──
+// Nothing here is used by the game: the batter's strength still comes only from
+// buildScoutingReport. These functions only read saved games and the saved report.
+const VIEW_COUNTS=['0-0','0-1','0-2','1-0','1-1','1-2','2-0','2-1','2-2','3-0','3-1','3-2'];
+const VIEW_HITS=['SINGLE','DOUBLE','TRIPLE','HOME RUN'];
+const VIEW_MIN_PITCHES=30;   // a tell needs this many pitches (Rafael, Nov 27)
+const VIEW_MIN_GAMES=3;      // ... spread over this many games (Rafael, Nov 30)
+const VIEW_MIN_EDGE=0.25;    // ... and this much edge over a blind guess (Rafael, Nov 30)
+const VIEW_SMOOTH=5;         // readability over time: average of this many games
+const VIEW_ENOUGH_TRUST=0.30;// below this trust the screens say "not enough data yet"
+// Every pitch of one game as plain events {c,pk,zk,out,n,runs,inn,ab}: from the at-bats in
+// order when the game has them (v80+), else from the old count totals (no runs, no inning).
+function viewEvents(g){
+  const ev=[];
+  if(Array.isArray(g.batterAtBats)&&g.batterAtBats.length){
+    g.batterAtBats.forEach(function(ab,ai){
+      const pe=scoutAtBatEvents(ab);
+      (ab.p||[]).forEach(function(q,i){
+        const o=Array.isArray(q)?{out:q[3],runs:q[8]}:(q||{});
+        const e=pe[i];if(!e||!e.pk) return;
+        ev.push({c:e.c,pk:e.pk,zk:e.zk,out:o.out||'',n:1,runs:o.runs||0,inn:ab.inn||null,
+          ab:ai,p1:e.p1,p2:e.p2,ordered:true});
+      });
+    });
+    return ev;
+  }
+  const cz=g.countPitchZoneOutcomes||{};
+  Object.keys(cz).forEach(function(c){Object.keys(cz[c]).forEach(function(pk){
+    Object.keys(cz[c][pk]).forEach(function(o){Object.keys(cz[c][pk][o]).forEach(function(zk){
+      ev.push({c:c,pk:pk,zk:zk,out:o,n:cz[c][pk][o][zk],runs:0,inn:null,ordered:false});
+    });});
+  });});
+  return ev;
+}
+// Plain totals for a set of matching events: pitches, hits, runs, games, innings, and whether
+// more than half of the pitches came from one game ("mostly from one game").
+function viewCost(list){
+  let n=0,hits=0,runs=0,runGames={},games={},inns={},maxGame=0;const perGame={};
+  list.forEach(function(x){
+    n+=x.e.n;if(VIEW_HITS.includes(x.e.out)) hits+=x.e.n;
+    games[x.gi]=1;perGame[x.gi]=(perGame[x.gi]||0)+x.e.n;
+    if(x.e.ordered){runs+=x.e.runs||0;runGames[x.gi]=1;if(x.e.inn) inns[x.gi+'/'+x.e.inn]=1;}
+  });
+  Object.keys(perGame).forEach(function(k){maxGame=Math.max(maxGame,perGame[k]);});
+  return {pitches:Math.round(n),hits:Math.round(hits),runs:runs,games:Object.keys(games).length,
+    runGames:Object.keys(runGames).length,innings:Object.keys(inns).length,
+    lopsided:n>0&&maxGame/n>0.5};
+}
+function viewTop(d){let b=null;Object.keys(d||{}).forEach(function(v){if(!b||d[v]>d[b]) b=v;});
+  return b;}
+// The tells. Overall (all counts): his most-used pitch type, height and side, always shown.
+// In each count: the type, height and side the batter reads best, plus the pitch that follows
+// the last one, listed only when at least VIEW_MIN_LIFT above his overall share of that same
+// value (Rafael, Nov 30), so the list doesn't repeat his overall mix. Ranked by edge over a
+// blind guess: (share - blind) / (1 - blind). The screens show the plain share.
+const VIEW_MIN_LIFT=0.10;
+function viewTells(T,EV,blindType){
+  const out=[],overall=[];
+  const all=scoutDist(T.type['*'],scoutBlindType(T,T.arsenal),1);
+  const allH=scoutLocDist(T,'*',scoutHeight),allS=scoutLocDist(T,'*',scoutSide);
+  const add=function(list,kind,key,d,v,blind,base,match,extra){
+    if(!v) return;
+    const share=d[v],edge=(share-blind)/(1-blind),lift=base?share-(base[v]||0):null;
+    const cost=viewCost(EV.filter(match));
+    if(base&&(cost.pitches<VIEW_MIN_PITCHES||cost.games<VIEW_MIN_GAMES||edge<VIEW_MIN_EDGE
+      ||lift<VIEW_MIN_LIFT)) return;
+    list.push(Object.assign({kind:kind,key:key,value:v,share:share,edge:edge,lift:lift,
+      counts:!cost.lopsided,cost:cost},extra||{}));
+  };
+  const vt0=viewTop(all),vh0=viewTop(allH),vs0=viewTop(allS);
+  add(overall,'type','*',all,vt0,blindType,null,function(x){return x.e.pk===vt0;});
+  add(overall,'height','*',allH,vh0,1/3,null,function(x){return scoutHeight(x.e.zk)===vh0;});
+  add(overall,'side','*',allS,vs0,1/3,null,function(x){return scoutSide(x.e.zk)===vs0;},
+    {map:scoutLocDist(T,'*',null)});
+  VIEW_COUNTS.forEach(function(c){
+    const inC=function(x){return x.e.c===c;};
+    const dt=scoutTypeDist(T,c,null,null),vt=viewTop(dt);
+    add(out,'type',c,dt,vt,blindType,all,function(x){return inC(x)&&x.e.pk===vt;});
+    const dh=scoutLocDist(T,c,scoutHeight),vh=viewTop(dh);
+    add(out,'height',c,dh,vh,1/3,allH,function(x){return inC(x)&&scoutHeight(x.e.zk)===vh;});
+    const ds=scoutLocDist(T,c,scoutSide),vs=viewTop(ds);
+    add(out,'side',c,ds,vs,1/3,allS,function(x){return inC(x)&&scoutSide(x.e.zk)===vs;},
+      {map:scoutLocDist(T,c,null)});
+  });
+  Object.keys(T.next1).forEach(function(p1){
+    const d=scoutDist(T.next1[p1],all,SCOUT_K),v=viewTop(d);
+    add(out,'sequence',p1,d,v,blindType,all,
+      function(x){return x.e.ordered&&x.e.p1===p1&&x.e.pk===v;});
+  });
+  // A lopsided tell ("mostly from one game") is shown but not ranked (Rafael, Nov 30).
+  out.sort(function(a,b){return (b.counts-a.counts)||(b.edge-a.edge);});
+  return {overall:overall,tells:out};
+}
+// Heat maps: for every count (and '*' = all counts) and pitch type (and '*' = all types),
+// per zone: pitches, hits (all games) and runs (games with at-bat detail only).
+function viewMaps(EV){
+  const M={};let runGames={};
+  EV.forEach(function(x){
+    const e=x.e;if(!e.zk) return;
+    [e.c,'*'].forEach(function(c){[e.pk,'*'].forEach(function(pk){
+      const z=((M[c]=M[c]||{})[pk]=M[c][pk]||{})[e.zk]=M[c][pk][e.zk]||{n:0,hits:0,runs:0};
+      z.n+=e.n;if(VIEW_HITS.includes(e.out)) z.hits+=e.n;if(e.ordered) z.runs+=e.runs||0;
+    });});
+    if(e.ordered) runGames[x.gi]=1;
+  });
+  return {maps:M,runGames:Object.keys(runGames).length};
+}
+// Readability over time: the self-check for every game, then the average of the last
+// VIEW_SMOOTH games weighted by pitches (a short game counts less). Starts at game 5.
+function viewOverTime(gs,arsenal){
+  const rows=scoutWalkForward(gs,gs.length,arsenal).rows;
+  const pts=rows.map(function(r,i){
+    if(i+1<VIEW_SMOOTH) return Object.assign({},r,{typeAvg:null,locAvg:null});
+    const w=rows.slice(i+1-VIEW_SMOOTH,i+1);
+    const avg=function(k){let s=0,n=0;w.forEach(function(x){
+      if(x[k]!==null&&x.pitches>0){s+=x[k]*x.pitches;n+=x.pitches;}});return n?s/n:null;};
+    return Object.assign({},r,{typeAvg:avg('type'),locAvg:avg('loc')});
+  });
+  return pts;
+}
+// Speed straight from his games (statistics, not ML): average and count per pitch type.
+function viewSpeeds(gs){
+  const s={};
+  gs.forEach(function(g){Object.keys(g.veloByPitchType||{}).forEach(function(pk){
+    (g.veloByPitchType[pk]||[]).forEach(function(v){if(v>0){
+      const t=s[pk]||(s[pk]={sum:0,n:0});t.sum+=v;t.n++;}});
+  });});
+  const out={};Object.keys(s).forEach(function(pk){out[pk]={avg:s[pk].sum/s[pk].n,n:s[pk].n};});
+  return out;
+}
+// Everything the CAREER "WHAT THE BATTER HAS LEARNED" screens show, for one player.
+// games: this player's saved games; report: his saved scouting report; arsenal: his pitches.
+function scoutReportView(games,report,arsenal){
+  const gs=(games||[]).filter(scoutHasData).slice()
+    .sort(function(a,b){return (a.date||0)-(b.date||0);}).slice(-SCOUT_MAX_GAMES);
+  const R=report||buildScoutingReport(gs,arsenal);
+  const T=Object.assign({arsenal:arsenal||[]},R.tables||scoutTables(gs,arsenal));
+  const EV=[];gs.forEach(function(g,gi){viewEvents(g).forEach(function(e){
+    EV.push({e:e,gi:gi});});});
+  const blindType=1/Object.keys(scoutBlindType(T,arsenal)).length;
+  const m=viewMaps(EV),tl=viewTells(T,EV,blindType);
+  return {games:gs.length,ordered:gs.filter(function(g){
+      return Array.isArray(g.batterAtBats)&&g.batterAtBats.length;}).length,
+    enough:(R.trust||0)>=VIEW_ENOUGH_TRUST,trust:R.trust||0,
+    predictability:R.predictability||{},strength:R.strength||{},
+    overall:tl.overall,tells:tl.tells,maps:m.maps,runGames:m.runGames,
+    overTime:viewOverTime(gs,arsenal),speeds:viewSpeeds(gs)};
+}
+// ── Trends & evolution (BUNDLES): last N games vs the N before (Rafael, Nov 25–27) ──
+// The four variety parts follow calcPatternScore in sim.js (BUNDLES), unchanged.
+const TREND_SWING_START={ // 80% swings from Maxwell's games of 3+ innings (step 0, Nov 27)
+  3:{count:9,zone:6,seq:2,speed:2,damage:0.40},
+  5:{count:6,zone:3,seq:2,speed:1,damage:0.35},
+  10:{count:6,zone:6,seq:3,speed:2,damage:0.52}};
+const TREND_SWING_FLOOR={count:3,zone:3,seq:1,speed:1,damage:0.1};
+function trendCountPart(gs){
+  const agg={};gs.forEach(function(g){Object.keys(g.countTendencies||{}).forEach(function(c){
+    agg[c]=agg[c]||{};Object.keys(g.countTendencies[c]).forEach(function(pk){
+      agg[c][pk]=(agg[c][pk]||0)+g.countTendencies[c][pk];});});});
+  let s=25;const tops={};
+  ['0-0','0-2','1-0','3-2'].forEach(function(c){
+    const d=agg[c]||{},vals=Object.keys(d).map(function(k){return d[k];});
+    const tot=vals.reduce(function(a,b){return a+b;},0)||1,pk=viewTop(d);
+    const p=Math.round(Math.max.apply(null,vals.concat([0]))/tot*100);
+    tops[c]={pk:pk,pct:p};
+    if(p>=70) s-=6; else if(p>=55) s-=3;
+  });
+  return {score:Math.max(0,s),tops:tops};
+}
+function trendZonePart(gs){
+  const zm={};gs.forEach(function(g){Object.keys(g.zoneMap||{}).forEach(function(z){
+    zm[z]=(zm[z]||0)+g.zoneMap[z];});});
+  const tot=Object.keys(zm).reduce(function(s,z){return s+zm[z];},0)||1;
+  const used=['TL','TM','TR','ML','MM','MR','BL','BM','BR'].filter(function(z){
+    return (zm[z]||0)/tot>0.05;}).length;
+  return {score:Math.min(25,Math.round(used/9*25)),used:used};
+}
+function trendSeqPart(gs){
+  const sq={};gs.forEach(function(g){Object.keys(g.sequences||{}).forEach(function(k){
+    sq[k]=(sq[k]||0)+g.sequences[k];});});
+  const vals=Object.keys(sq).map(function(k){return sq[k];});
+  const tot=vals.reduce(function(a,b){return a+b;},0)||1,top=viewTop(sq);
+  const share=(sq[top]||0)/tot;
+  return {score:Math.min(25,Math.round(Math.round((1-share)*100)/100*25)),top:top,share:share};
+}
+function trendSpeedPart(gs){
+  const v=[];gs.forEach(function(g){(g.velocities||[]).forEach(function(x){if(x>0) v.push(x);});});
+  if(v.length<2) return {score:0,sd:0};
+  const m=v.reduce(function(a,b){return a+b;},0)/v.length;
+  const sd=Math.sqrt(v.reduce(function(s,x){return s+(x-m)*(x-m);},0)/v.length);
+  return {score:Math.min(25,Math.round(Math.min(100,Math.round(sd/m*500))/100*25)),sd:sd};
+}
+function trendDamage(gs){
+  let inn=0,d=0;gs.forEach(function(g){inn+=g.innings||0;d+=(g.hits||0)+(g.runsAllowed||0);});
+  return inn>0?d/inn:null;
+}
+function trendAnticipation(gs){
+  let s=0,n=0;gs.forEach(function(g){(g.batterAtBats||[]).forEach(function(ab){
+    (ab.p||[]).forEach(function(q){const A=Array.isArray(q)?q[4]:q&&q.A;
+      if(typeof A==='number'){s+=A;n++;}});});});
+  return n?s/n:null;
+}
+function trendWindow(gs){
+  return {count:trendCountPart(gs),zone:trendZonePart(gs),seq:trendSeqPart(gs),
+    speed:trendSpeedPart(gs),damage:trendDamage(gs),antic:trendAnticipation(gs)};
+}
+// 80% of the back-to-back swings in this player's own games, once he has 4x the window.
+function trendSwings(gs,N){
+  if(gs.length<4*N) return {own:false,s:TREND_SWING_START[N]};
+  const d={count:[],zone:[],seq:[],speed:[],damage:[]};
+  for(let e=2*N;e<=gs.length;e++){
+    const a=trendWindow(gs.slice(e-2*N,e-N)),b=trendWindow(gs.slice(e-N,e));
+    ['count','zone','seq','speed'].forEach(function(k){
+      d[k].push(Math.abs(b[k].score-a[k].score));});
+    if(a.damage!==null&&b.damage!==null) d.damage.push(Math.abs(b.damage-a.damage));
+  }
+  const q=function(x){x.sort(function(a,b){return a-b;});
+    return x.length?x[Math.min(x.length-1,Math.floor(0.8*x.length))]:null;};
+  // never below one scoring step, so identical windows don't make every change "unusual"
+  const s={};Object.keys(d).forEach(function(k){s[k]=Math.max(TREND_SWING_FLOOR[k],q(d[k])||0);});
+  return {own:true,s:s};
+}
+// Helped / hurt / no clear effect (Rafael, Nov 27): the variety change must be bigger than
+// its 80% swing AND hits + runs per inning must have moved beyond its own 80% swing.
+function trendsView(games,N){
+  const gs=(games||[]).slice().sort(function(a,b){return (a.date||0)-(b.date||0);});
+  if(gs.length<2*N) return {enough:false,games:gs.length,need:2*N,N:N};
+  const before=trendWindow(gs.slice(-2*N,-N)),now=trendWindow(gs.slice(-N));
+  const sw=trendSwings(gs,N),S=sw.s;
+  const dmg=before.damage!==null&&now.damage!==null?now.damage-before.damage:null;
+  const dmgUnusual=dmg!==null&&S.damage!==null&&Math.abs(dmg)>S.damage;
+  const parts=['count','zone','seq','speed'].map(function(k){
+    const ch=now[k].score-before[k].score,lim=S[k]||0,unusual=Math.abs(ch)>lim;
+    const verdict=unusual&&dmgUnusual?(dmg<0?'helped':'hurt'):'none';
+    return {k:k,before:before[k],now:now[k],change:ch,limit:lim,unusual:unusual,
+      verdict:verdict,beyond:lim>0?Math.abs(ch)/lim:(ch?Infinity:0)};
+  });
+  const pick=function(v){return parts.filter(function(p){return p.verdict===v;})
+    .sort(function(a,b){return b.beyond-a.beyond;})[0]||null;};
+  return {enough:true,N:N,games:gs.length,ownSwings:sw.own,swings:S,before:before,now:now,
+    damageChange:dmg,damageUnusual:dmgUnusual,parts:parts,best:pick('helped'),worst:pick('hurt')};
+}

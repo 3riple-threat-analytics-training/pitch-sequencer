@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Report Check</title>
+<style>
+  :root{--bg:#fff;--fg:#1f2937;--muted:#6b7280;--line:#d1d5db}
+  @media (prefers-color-scheme:dark){:root{--bg:#111827;--fg:#e5e7eb;--muted:#9ca3af;
+    --line:#374151}}
+  body{background:var(--bg);color:var(--fg);font:14px/1.45 -apple-system,system-ui,sans-serif;
+    margin:0;padding:16px;max-width:1000px}
+  h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:24px 0 6px}
+  p,.muted{color:var(--muted)}label{display:block;margin:10px 0 4px;font-weight:600}
+  input[type=text]{width:100%;max-width:420px;padding:6px;font:inherit;color:inherit;
+    background:transparent;border:1px solid var(--line);border-radius:4px}
+  table{border-collapse:collapse;font-size:12px;margin:6px 0;display:block;overflow-x:auto}
+  th,td{border:1px solid var(--line);padding:3px 6px;text-align:left;white-space:nowrap}
+</style>
+</head>
+<body>
+<h1>Report check</h1>
+<p>ML part 5b, read-only, localhost only. Loads the app's own code (js/ml.js) and shows, as
+tables, what the new report screens will show for a game history copied from the live app
+(.json). Nothing is saved or sent anywhere.</p>
+<label for="ars">Arsenal for the blind guess (comma-separated)</label>
+<input id="ars" type="text" value="4FB,CH,SL,2FB,SP">
+<label for="file">File</label>
+<input id="file" type="file" accept=".json,.txt">
+<div id="out"></div>
+<script src="../js/config.js"></script>
+<script src="../js/zones.js"></script>
+<script src="../js/ml.js"></script>
+<script>
+(function(){
+  'use strict';
+  var out=document.getElementById('out');
+  if(!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)){
+    out.textContent='This page runs on localhost only.';return;
+  }
+  function esc(s){return String(s).replace(/[&<>]/g,function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c];});}
+  function pc(x){return x===null||x===undefined?'–':Math.round(100*x)+'%';}
+  function f2(x){return x===null||x===undefined?'–':(Math.round(x*100)/100).toString();}
+  function table(head,rows){
+    return '<table><tr>'+head.map(function(h){return '<th>'+esc(h)+'</th>';}).join('')+'</tr>'
+      +rows.map(function(r){return '<tr>'+r.map(function(c){return '<td>'+esc(c)+'</td>';})
+      .join('')+'</tr>';}).join('')+'</table>';
+  }
+  function show(name,games,ars){
+    var t0=Date.now();
+    var R=buildScoutingReport(games,ars),V=scoutReportView(games,R,ars),h='';
+    h+='<h2>'+esc(name)+'</h2><p>'+V.games+' games with data ('+V.ordered
+      +' with at-bat detail). Trust '+pc(V.trust)+' ('+(V.enough?'enough data'
+      :'not enough data yet')+'). Read: type '+pc(V.predictability.type)+', location '
+      +pc(V.predictability.loc)+'; from his mix alone: type '+pc(V.predictability.fromMixType)
+      +', location '+pc(V.predictability.fromMixLoc)+'. Built in '+(Date.now()-t0)+' ms.</p>';
+    h+='<h2>Overall habits (all counts)</h2>'+table(['Kind','Value','Share','Edge','Pitches',
+      'Hits','Runs (games)','Games'],V.overall.map(function(t){var c=t.cost;
+        return [t.kind,t.value,pc(t.share),pc(t.edge),c.pitches,c.hits,
+          c.runs+' ('+c.runGames+')',c.games];}));
+    h+='<h2>Count tells (10+ points above his overall share; ranked by edge)</h2>'
+      +table(['Kind','Count / after','Value','Share','Above overall','Edge','Pitches','Hits',
+      'Runs (games)','Games','Innings','Ranked'],V.tells.map(function(t){var c=t.cost;
+        return [t.kind,t.key,t.value,pc(t.share),pc(t.lift),pc(t.edge),c.pitches,c.hits,
+          c.runs+' ('+c.runGames+')',c.games,c.innings,
+          t.counts?'yes':'no: mostly from one game'];}));
+    var zs=['TL','TM','TR','ML','MM','MR','BL','BM','BR'];
+    h+='<h2>Heat map data, all pitch types (pitches / hits per zone; inner zones)</h2>'
+      +table(['Count'].concat(zs),VIEW_COUNTS.concat(['*']).map(function(c){
+        var m=(V.maps[c]||{})['*']||{};
+        return [c].concat(zs.map(function(z){var x=m[z];return x?x.n+' / '+x.hits:'';}));}));
+    h+='<p>Runs come from '+V.runGames+' games with at-bat detail.</p>';
+    h+='<h2>Readability over time (smoothed over '+VIEW_SMOOTH+' games)</h2>'
+      +table(['Game date','Games before','Pitches','Type','Location','Type (smoothed)',
+        'Location (smoothed)'],V.overTime.map(function(r){
+        return [new Date(r.date).toLocaleDateString(),r.before,r.pitches,pc(r.type),pc(r.loc),
+          pc(r.typeAvg),pc(r.locAvg)];}));
+    h+='<h2>Speed by pitch type (from his games)</h2>'+table(['Pitch','Average mph','Pitches'],
+      Object.keys(V.speeds).map(function(k){return [k,f2(V.speeds[k].avg),V.speeds[k].n];}));
+    [3,5,10].forEach(function(N){
+      var T=trendsView(games,N);
+      h+='<h2>Trends: last '+N+' games vs the '+N+' before</h2>';
+      if(!T.enough){h+='<p>Not enough games ('+T.games+' of '+T.need+').</p>';return;}
+      h+='<p>Swings: '+(T.ownSwings?'his own games':'starting values')+'. Hits + runs per '
+        +'inning '+f2(T.before.damage)+' → '+f2(T.now.damage)+' (change '+f2(T.damageChange)
+        +', limit '+f2(T.swings.damage)+', '+(T.damageUnusual?'unusual':'normal wobble')
+        +'). Anticipation '+f2(T.before.antic)+' → '+f2(T.now.antic)+'. Best: '
+        +(T.best?T.best.k:'none')+'. Most damage: '+(T.worst?T.worst.k:'none')+'.</p>';
+      h+=table(['Part','Before','Now','Change','Limit','Verdict'],T.parts.map(function(p){
+        return [p.k,p.before.score,p.now.score,p.change,p.limit,p.verdict];}));
+    });
+    out.innerHTML=h;
+  }
+  document.getElementById('file').addEventListener('change',function(ev){
+    var file=ev.target.files[0];if(!file) return;
+    out.innerHTML='<p>Reading '+esc(file.name)+'…</p>';
+    file.text().then(function(text){
+      var data=JSON.parse(text);
+      if(!Array.isArray(data)) throw new Error('Expected a list of games.');
+      show(file.name,data,document.getElementById('ars').value.split(',')
+        .map(function(s){return s.trim();}).filter(Boolean));
+    }).catch(function(e){out.textContent='Could not read the file: '+e.message;});
+  });
+})();
+</script>
+</body>
+</html>
