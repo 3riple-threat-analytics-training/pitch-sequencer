@@ -6770,6 +6770,7 @@ function computeAnticipation(cur,abPrev){
   const cp=anticPos(cur.zk);
   let locRaw=0.5,typeRaw=0.5,speedRaw=0.5,orderRaw=0.5,orderW=0;
   let expSpd=null,gap=null,expPk=null,expHt=null,expNext=null,pkSeen={}; // part 5a: report only
+  const zSeen={}; // part 5d: report only (where he looked)
   if(W>0){
     let loc=0,typ=0;
     const pkW={},htW={};
@@ -6783,6 +6784,7 @@ function computeAnticipation(cur,abPrev){
       }
       if(m.p.pk===cur.pk) typ+=m.w;
       pkW[m.p.pk]=(pkW[m.p.pk]||0)+m.w;
+      zSeen[m.p.zk]=(zSeen[m.p.zk]||0)+m.w; // part 5d: report only
     });
     locRaw=loc/W;typeRaw=typ/W;
     const top=o=>Object.keys(o).reduce((a,b)=>o[a]>=o[b]?a:b,Object.keys(o)[0]);
@@ -6812,6 +6814,7 @@ function computeAnticipation(cur,abPrev){
   const tun=anticTunnelHide(cur,mem);
   const sc=scoutForPitch(cur,abPrev,W,locRaw,typeRaw); // ML part 4: the scouting report
   const expPkScout=scoutExpectedType(pkSeen,W,sc); // part 5a: report only
+  const expZone=scoutExpectedZone(zSeen,W,sc); // part 5d: report only
   const r={
     loc:building?0.5:anticBlend(sc.loc,sc.wLoc),
     type:anticBlend(sc.type,sc.wType)*(1-tun.hide),
@@ -6834,6 +6837,7 @@ function computeAnticipation(cur,abPrev){
     pk:cur.pk,spd:cur.spd,zk:cur.zk,
     expPk:expPk,expSpd:expSpd,expHt:expHt,memoryWeight:W,
     expNext:expNext,expPkScout:expPkScout, // part 5a: report only
+    expZone:expZone, // part 5d: report only
     readings:r,building:building,
     tunnel:cur.tunnelData&&cur.tunnelData.detected?
       {partner:cur.tunnelData.prevPk,overlap:cur.tunnelData.length,
@@ -6934,7 +6938,8 @@ function batterReadForPitch(){
   return {sa:sa,br:[Math.round(a.A*100)/100,a.expPk||'',
     a.expSpd?Math.round(a.expSpd):0,a.expHt||''],
     bx:{rL:r2(rd.loc),rT:r2(rd.type),rS:r2(rd.speed),rO:r2(rd.order), // ML part 5a
-      sh:r2(a.scout&&a.scout.on?a.scout.share:0),xPkS:a.expPkScout||'',xNx:a.expNext||''}};
+      sh:r2(a.scout&&a.scout.on?a.scout.share:0),xPkS:a.expPkScout||'',xNx:a.expNext||'',
+      xZk:a.expZone?a.expZone.top:'',xZm:a.expZone?a.expZone.map:''}}; // ML part 5d
 }
 const BATTER_AB_ENDINGS=['STRIKEOUT','WALK','SINGLE','DOUBLE','TRIPLE','HOME RUN',
   'GROUND OUT','POP FLY'];
@@ -7029,8 +7034,11 @@ function buildBatterTab(el,game){
       +'<div style="font-weight:700;white-space:nowrap;">'+res+' ▸</div></div>'
       +'<div style="margin-top:5px;font-size:10px;line-height:1.5;">'
       +'<b style="font-size:8px;letter-spacing:1px;color:#0c4a6e;">KEY</b> '
-      +esc(k[0])+' '+esc(k[1])+' '+esc(k[2])+' — expected '+expTxt(k[5],k[6],k[7])+' — '
-      +tag(v,k[4])+'</div></summary>'
+      +esc(k[0])+' '+esc(k[1])+' '+esc(k[2])+' — expected '+(k[5]?expTxt(k[14]||k[5],k[6],k[7])
+        :(k[14]?esc(nm(k[14]))+' (scouting report)':expTxt('',0,'')))+' — '
+      +tag(v,k[4])+(k[13]!==undefined&&k[13]!==null?' <span style="font-size:10px;color:#64748b;">'
+        +'· scouting report '+Math.round(100*k[13])+'% of it</span>':'')+'</div></summary>'
+      +batterExpectTable(k,nm,esc)
       +'<table style="width:100%;border-collapse:collapse;font-size:9.5px;margin:0 0 6px;">'
       +'<tr style="font-size:7px;letter-spacing:1px;color:#0c4a6e;text-align:left;">'
       +'<th style="padding:4px 6px;">#</th><th>THREW</th><th>EXPECTED</th><th>READ</th>'
@@ -7040,16 +7048,78 @@ function buildBatterTab(el,game){
       const td='<td style="padding:4px 6px;border-top:0.5px solid #e2e8f0;">';
       h+='<tr style="'+(last?'font-weight:700;background:#f0f9ff;':'')+'">'
         +td+(j+1)+'</td>'+td+esc(q[0])+' '+esc(q[1])+' '+esc(q[2])+'</td>'
-        +td+'<span style="color:#64748b;">'+(q[5]?esc(q[5])+' ~'+q[6]+', '+esc(q[7]):'—')
-        +'</span></td>'+td+tag(kv,q[4])+'</td>'
+        +td+'<span style="color:#64748b;">'+(q[5]?esc(q[14]||q[5])+' ~'+q[6]+', '+esc(q[7])
+          :(q[14]?esc(q[14])+' (report)':'—'))+'</span></td>'+td+tag(kv,q[4])
+        +(q[13]!==undefined&&q[13]!==null?' <span style="color:#64748b;">report '
+          +Math.round(100*q[13])+'%</span>':'')+'</td>'
         +td+esc(cap(q[3]))+(q[8]?' · '+q[8]+' run'+(q[8]>1?'s':''):'')+'</td></tr>';
     });
     h+='</table></details>';
   });
   h+='<div style="font-size:9px;color:#64748b;margin-top:10px;">Read: how well the pitch matched '
     +'what the batter expected (A, 0–1). Fooled below 0.40, mixed 0.40–0.60,'
-    +' sitting on it above 0.60. Expected height only (up / middle / down).</div>';
+    +' sitting on it above 0.60. Expected height only (up / middle / down). Report: how much of'
+    +' his guess came from the scouting report (your past games); games before Nov 30 don\'t'
+    +' have it.</div>';
   el.innerHTML=h;
+}
+// ML part 5d: the key pitch, reading by reading - what the batter expected, what you threw,
+// and how ready he was for each part (0.5 = neutral). Only games saved from v86 have it.
+// ML part 5d: the saved "where he looked" (9 percents) as a zone map, or null.
+function batterLookDist(m){
+  if(typeof m!=='string'||!m) return null;
+  const v=m.split(',').map(Number);
+  if(v.length!==9||v.some(isNaN)) return null;
+  const d={};BATTER_BOXES.forEach((b,i)=>{d[b]=v[i]/100;});
+  return d;
+}
+function batterLookMap(dist,who){
+  return '<div style="display:inline-block;vertical-align:middle;margin-right:6px;" title="'
+    +(who==='he'?'Where he looked':'Where you threw')+'">'+scMiniMap(dist,12)+'</div>';
+}
+function batterExpectTable(k,nm,esc){
+  if(k[9]===undefined||k[9]===null) return '';
+  const ht=function(h){return h==='up'?'high':(h==='down'?'low':(h?'middle':'—'));};
+  const thrown=typeof scoutHeight==='function'?scoutHeight(k[2]):null;
+  const pc=function(r){return typeof r==='number'?Math.round(100*r):null;};
+  const looked=batterLookDist(k[17]); // part 5d: where he looked (new games only)
+  const threwMap={};threwMap[batterNearestBox(k[2])||'MM']=1;
+  const cell='padding:5px 8px;border-top:0.5px solid #e2e8f0;';
+  const row=function(name,exp,threw,r){const p=pc(r);
+    const c=p===null?'#64748b':(p>=60?'#dc2626':(p<=40?'#16a34a':'#d97706'));
+    return '<tr><td style="'+cell+'color:#64748b;">'+name+'</td><td style="'+cell+'">'+exp
+      +'</td><td style="'+cell+'">'+threw+'</td><td style="'+cell+'text-align:right;'
+      +'font-weight:700;color:'+c+';">'+(p===null?'—':p+'%')+'</td></tr>';};
+  return '<div style="margin:0 10px 8px;padding:8px;background:#f8fafc;border-radius:6px;'
+    +'font-size:11px;"><div style="font-weight:700;color:#0c4a6e;margin-bottom:4px;">'
+    +'How the batter read the key pitch</div>'
+    +'<table style="width:100%;border-collapse:collapse;font-size:11px;">'
+    +'<tr style="font-size:10px;color:#0c4a6e;text-align:left;"><th style="padding:3px 8px;"></th>'
+    +'<th style="padding:3px 8px;">He expected</th><th style="padding:3px 8px;">You threw</th>'
+    +'<th style="padding:3px 8px;text-align:right;">Ready</th></tr>'
+    +(looked?row('Location',batterLookMap(looked,'he')+esc(ht(scoutHeight(k[16])))
+      +' <span style="color:#64748b;">(top: '+esc(k[16])+')</span>',
+      batterLookMap(threwMap,'you')+esc(ht(thrown))+' <span style="color:#64748b;">('
+      +esc(k[2])+')</span>',k[9])
+      :row('Location',esc(ht(k[7]))+' <span style="color:#64748b;">(height only)</span>',
+      esc(ht(thrown))+' <span style="color:#64748b;">('+esc(k[2])+')</span>',k[9]))
+    +row('Pitch type',esc(nm(k[14]||k[5]||'—'))+' <span style="color:#64748b;">(top guess)'
+      +'</span>',esc(nm(k[0])),k[10])
+    +row('Speed',k[6]?'~'+esc(k[6])+' mph':'—',esc(k[1])+' mph',k[11])
+    +row('Sequence',k[15]?esc(nm(k[15]))+' next':'—',esc(nm(k[0])),k[12])
+    +'</table><div style="color:#475569;margin-top:6px;line-height:1.5;">'
+    +(typeof k[13]==='number'?'<b>'+Math.round(100*k[13])+'%</b> of his guess came from the '
+      +'scouting report (your past games); the rest from this game. ':'')
+    +'<b>Ready</b> = how much he was leaning toward what you actually threw. 100% = all-in, '
+    +'50% = no lean, below 50% = leaning the wrong way. A right top guess can still be a weak '
+    +'one. Location and speed count most (30% each), then pitch type (25%) and sequence (15%).'
+    +'<div style="margin-top:4px;"><span style="color:#16a34a;font-weight:700;">green</span> = '
+    +'not ready (good for you) · <span style="color:#d97706;font-weight:700;">orange</span> = '
+    +'in between · <span style="color:#dc2626;font-weight:700;">red</span> = ready</div>'
+    +(looked?'<div style="margin-top:4px;">Location maps: brighter = where he looked more. '
+      +'Pitches just outside the zone count toward the nearest box.</div>'
+      :'<div style="margin-top:4px;">Older game: only the height he expected was saved.</div>')
+    +'</div></div>';
 }
 // ── ML part 1b: at-bat pitches as objects (Firestore refuses a list inside a list) ──
 // Games saved from v80 to v82 on a device still have each pitch as a list; both shapes are read.
@@ -7059,7 +7129,9 @@ function atBatPitchObject(q){
 }
 function atBatPitchRow(q){
   if(Array.isArray(q)||!q) return q;
-  return [q.pk,q.spd,q.zk,q.out,q.A,q.xPk,q.xSpd,q.xHt,q.runs];
+  return [q.pk,q.spd,q.zk,q.out,q.A,q.xPk,q.xSpd,q.xHt,q.runs,
+    q.rL,q.rT,q.rS,q.rO,q.sh,q.xPkS,q.xNx, // 9-15: ML part 5a fields (new games only)
+    q.xZk,q.xZm]; // 16-17: ML part 5d (where he looked; new games only)
 }
 // The BATTER tab reads rows (lists); this turns either shape into rows.
 function batterAtBatsAsRows(abs){
@@ -7124,11 +7196,13 @@ function scoutForPitch(cur,abPrev,W,locRaw,typeRaw){
     const n=abPrev.length,p1=n>0?abPrev[n-1].pk:null,p2=n>1?abPrev[n-2].pk:null;
     const sDist=scoutTypeDist(T,c,p1,p2),sType=sDist[cur.pk]||0; // sDist kept (part 5a)
     const h=scoutHeight(cur.zk),s=scoutSide(cur.zk);
-    const sLoc=0.4*(scoutLocDist(T,c,null)[cur.zk]||0)
+    const zD=scoutLocDist(T,c,null); // zD kept (part 5d)
+    const sLoc=0.4*(zD[cur.zk]||0)
       +0.3*(h?scoutLocDist(T,c,scoutHeight)[h]||0:0)+0.3*(s?scoutLocDist(T,c,scoutSide)[s]||0:0);
     const shT=(W+wT)>0?wT/(W+wT):0,shL=(W+wL)>0?wL/(W+wL):0;
     return {on:true,loc:scoutMix(locRaw,W,sLoc,wL),type:scoutMix(typeRaw,W,sType,wT),
-      wLoc:W+wL,wType:W+wT,share:(shT+shL)/2,sType:sType,sLoc:sLoc,wT:wT,wL:wL,sDist:sDist};
+      wLoc:W+wL,wType:W+wT,share:(shT+shL)/2,sType:sType,sLoc:sLoc,wT:wT,wL:wL,sDist:sDist,
+      zDist:zD};
   }catch(e){return off;}
 }
 // ML part 5a (reports only): the pitch type the batter expected with the report mixed in,
@@ -7143,6 +7217,31 @@ function scoutExpectedType(pkW,W,sc){
     const ks=Object.keys(all);
     return ks.length?ks.reduce((a,b)=>all[a]>=all[b]?a:b):null;
   }catch(e){return null;} // never stops anticipation
+}
+// ML part 5d (reports only): where the batter looked, with the report mixed in, weighted
+// exactly as the location reading (today's memory W, the report's wL). Zones outside the 9
+// boxes count toward the nearest box. Returns {top: zone, map: 9 percents} or null.
+function scoutExpectedZone(zW,W,sc){
+  try{
+    const wL=sc&&sc.on&&sc.zDist?sc.wL||0:0,tot=W+wL;
+    if(!(tot>0)) return null;
+    const all={};
+    Object.keys(zW||{}).forEach(k=>{all[k]=(all[k]||0)+zW[k]/tot;});
+    if(wL>0) Object.keys(sc.zDist).forEach(k=>{all[k]=(all[k]||0)+wL*(sc.zDist[k]||0)/tot;});
+    const ks=Object.keys(all).filter(k=>anticPos(k));
+    if(!ks.length) return null;
+    const top=ks.reduce((a,b)=>all[a]>=all[b]?a:b);
+    const box={};
+    ks.forEach(k=>{const b=batterNearestBox(k);box[b]=(box[b]||0)+all[k];});
+    return {top:top,map:BATTER_BOXES.map(b=>Math.round(100*(box[b]||0))).join(',')};
+  }catch(e){return null;}
+}
+// The 9 boxes in the order the app shows them (catcher's POV, as SC_ROWS).
+const BATTER_BOXES=['TR','TM','TL','MR','MM','ML','BR','BM','BL'];
+function batterNearestBox(zk){
+  const p=anticPos(zk);if(!p) return null;
+  return BATTER_BOXES.reduce((a,b)=>{const pa=anticPos(a),pb=anticPos(b);
+    return Math.hypot(pb.x-p.x,pb.y-p.y)<Math.hypot(pa.x-p.x,pa.y-p.y)?b:a;});
 }
 // The ceiling mixes the level's in-game ceiling with the scouting ceiling by the report's share.
 function scoutCeiling(base,sc){
