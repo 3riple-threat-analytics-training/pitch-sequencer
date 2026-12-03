@@ -1547,6 +1547,8 @@ function showGameReport(game,title,onClose){
       bundlesTab.appendChild(bundleHandWrap);
       // ── Trends & Evolution Section ──
       bLabel('TRENDS & EVOLUTION');
+      renderTrends(bundlesTab,allGames); // ML part 5e: trends from trendsView
+      if(TRENDS_OLD){ // old trends (old ML confidence); switched off, removed later
       // Dynamic comparison window based on ML confidence
       const mlConf=window._mlWeights?window._mlWeights.confidence:0;
       let windowSize;
@@ -1960,6 +1962,7 @@ function showGameReport(game,title,onClose){
           +(veloImproving?'✓ MORE DECEPTIVE':'⚠ MORE PREDICTABLE')+'</span>';
         bundlesTab.appendChild(veloTrendEl);
       }
+      } // TRENDS_OLD
     }
   }catch(e){
     const err=document.createElement('div');
@@ -7638,4 +7641,107 @@ function renderScoutCareer(careerTab,allGames,cLabel){
       +'background:#f0f9ff;line-height:1.5;">→ '+x+'</div>';}).join('');
     rest.innerHTML=r;
   }catch(e){console.warn('Scouting report section not drawn:',e);}
+}
+// ── ML part 5e: BUNDLES "TRENDS & EVOLUTION" from trendsView (ml.js) ──
+// Read-only. Last N games vs the N before; helped / hurt only beyond normal swings (Nov 27).
+const TRENDS_OLD=false; // the old trends section stays in the code until the old ML is removed
+const TR_PARTS={
+  count:{name:'Count variety',def:'How mixed your pitch types are in 0-0, 0-2, 1-0 and 3-2 '
+    +'(out of 25). Higher = harder to guess what comes in those counts.'},
+  zone:{name:'Zone coverage',def:'How many of the 9 boxes you use more than 5% of the time '
+    +'(out of 25). Higher = more of the zone in play.'},
+  seq:{name:'Sequence variety',def:'How often your most common two-pitch order shows up '
+    +'(out of 25). Higher = your orders are harder to predict.'},
+  speed:{name:'Speed variation',def:'How much your speeds spread (out of 25). '
+    +'Higher = harder to time.'}};
+function trWhat(k,b,n){
+  if(k==='count') return ['0-0','0-2','1-0','3-2'].map(function(c){
+    const x=b.tops[c]||{},y=n.tops[c]||{};
+    const f=function(t){return t.pk?scEsc(t.pk)+' '+t.pct+'%':'—';};
+    return c+': '+f(x)+' → '+f(y);
+  }).join(' · ');
+  if(k==='zone') return 'Boxes used: '+b.used+'/9 → '+n.used+'/9';
+  if(k==='seq'){const o=function(p){return p.top?scEsc(p.top.replace('->',' then ')):'—';};
+    const pc=function(p){return Math.round(100*(p.share||0))+'%';};
+    if(b.top&&b.top===n.top) return 'Most common order: '+o(b)+', '+pc(b)+' → '+pc(n);
+    return 'Most common order: '+o(b)+(b.top?' '+pc(b):'')+' → '+o(n)+(n.top?' '+pc(n):'');}
+  return 'Speed spread: ±'+(b.sd||0).toFixed(1)+' mph → ±'+(n.sd||0).toFixed(1)+' mph';
+}
+function trNum(v,d){return v===null||v===undefined?'—':v.toFixed(d);}
+function trPartRow(p){
+  const c=p.verdict==='helped'?'#166534':(p.verdict==='hurt'?'#991b1b':'#475569');
+  const bg=p.verdict==='helped'?'#f0fff4':(p.verdict==='hurt'?'#fff1f0':'#f8fafc');
+  const d=p.change>0?'+'+p.change:String(p.change);
+  const swing=p.unusual?'bigger than its normal swing (±'+p.limit+')'
+    :'within its normal swing (±'+p.limit+')';
+  return '<div style="padding:8px;border-radius:6px;margin-bottom:6px;background:'+bg+';">'
+    +'<div style="font-size:11px;font-weight:700;color:'+c+';">'+TR_PARTS[p.k].name+': '
+    +p.before.score+' → '+p.now.score+' ('+d+', '+swing+')</div>'
+    +'<div style="font-size:10px;color:#475569;margin-top:2px;">'+TR_PARTS[p.k].def+'</div>'
+    +'<div style="font-size:10px;color:#0c4a6e;margin-top:2px;">'+trWhat(p.k,p.before,p.now)
+    +'</div>'+(p.unusual&&p.verdict==='none'?'<div style="font-size:10px;color:#92400e;'
+      +'margin-top:2px;">This changed more than usual, but hits + runs per inning didn\'t, '
+      +'so there\'s no sign yet that it helped or hurt.</div>':'')+'</div>';
+}
+function trBody(T){
+  if(!T.enough) return '<div style="font-size:11px;color:#475569;padding:8px;">Needs '+T.need
+    +' games to compare the last '+T.N+' with the '+T.N+' before. You have '+T.games+'.</div>';
+  const S=T.swings,dc=T.damageChange;
+  const dTxt=trNum(T.before.damage,2)+' → '+trNum(T.now.damage,2)
+    +(dc===null?'':' ('+(dc>0?'+':'')+dc.toFixed(2)+', '+(T.damageUnusual?'bigger than':'within')
+      +' its normal swing of ±'+S.damage.toFixed(2)+')');
+  const aB=T.before.antic,aN=T.now.antic;
+  const aTxt=aB===null||aN===null?'— (needs games with at-bat detail in both groups)'
+    :Math.round(100*aB)+'% → '+Math.round(100*aN)+'%';
+  const nm=function(p){return p?TR_PARTS[p.k].name:null;};
+  let h='<div style="background:#fff8f0;border:2px solid #92400e;border-radius:8px;padding:12px;'
+    +'margin-bottom:10px;"><div style="font-family:\'Bebas Neue\',sans-serif;font-size:16px;'
+    +'color:#92400e;letter-spacing:2px;margin-bottom:6px;">THE TAKEAWAY</div>'
+    +'<div style="font-size:11px;color:#0c4a6e;line-height:1.7;">'
+    +'<b>Best change:</b> '+(nm(T.best)||'none clear yet')+'<br>'
+    +'<b>Change that hurt most:</b> '+(nm(T.worst)||'none clear yet')+'<br>'
+    +'<b>Hits + runs per inning:</b> '+dTxt+'<br>'
+    +'<b>Batter anticipation:</b> '+aTxt+'</div>';
+  if(!T.damageUnusual) h+='<div style="font-size:10px;color:#475569;margin-top:6px;">'
+    +'Hits + runs per inning stayed within normal swings, so no change can be called helped '
+    +'or hurt yet.</div>';
+  h+='</div>';
+  [['helped','✓ HELPED','#166534'],['hurt','✗ HURT','#991b1b'],
+   ['none','· NO CLEAR EFFECT','#475569']].forEach(function(g){
+    const ps=T.parts.filter(function(p){return p.verdict===g[0];});
+    if(!ps.length) return;
+    h+=scSub('<span style="color:'+g[2]+';">'+g[1]+'</span>')+ps.map(trPartRow).join('');
+  });
+  const sc=function(w){return T.parts.reduce(function(s,p){return s+w[p.k].score;},0);};
+  h+='<div style="font-size:10px;color:#475569;line-height:1.6;margin-top:8px;">'
+    +'These changes happened at the same time as the results; that doesn\'t prove one caused '
+    +'the other. A change is called helped or hurt only if it is bigger than normal '
+    +'game-to-game swings AND hits + runs per inning also moved more than normal (down = '
+    +'helped, up = hurt). Normal swings: '+(T.ownSwings?'measured from your own games.'
+      :'starting values (your own are measured once you have '+(4*T.N)+' games).')
+    +' Pattern score: '+sc(T.before)+' → '+sc(T.now)+' (out of 100).</div>';
+  return h;
+}
+function renderTrends(bundlesTab,allGames){
+  try{
+    if(typeof trendsView!=='function') return;
+    const wrap=document.createElement('div');
+    bundlesTab.appendChild(wrap);
+    let N=5;
+    const draw=function(){
+      const T=trendsView(allGames,N);
+      let h='<div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;'
+        +'flex-wrap:wrap;"><span style="font-size:10px;color:#475569;">Last</span>';
+      [3,5,10].forEach(function(n){
+        h+='<button data-n="'+n+'" style="padding:4px 10px;font-size:11px;border-radius:4px;'
+          +'cursor:pointer;border:1px solid #0c4a6e;'+(n===N?'background:#0c4a6e;color:#fff;'
+            :'background:#fff;color:#0c4a6e;')+'">'+n+' games</button>';
+      });
+      h+='<span style="font-size:10px;color:#475569;">vs the same number before</span></div>';
+      wrap.innerHTML=h+trBody(T);
+      wrap.querySelectorAll('button[data-n]').forEach(function(b){
+        b.onclick=function(){N=Number(b.getAttribute('data-n'));draw();};});
+    };
+    draw();
+  }catch(e){console.warn('Trends section not drawn:',e);}
 }
