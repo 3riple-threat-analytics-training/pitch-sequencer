@@ -92,12 +92,19 @@ html,body{ margin:0; padding:0; font-family:'DM Mono',monospace; background:#fff
   #controlbar{ display:none; }
   #pages{ padding-top:0; }
   .page{ margin:0; }
+  /* Dec 4: on paper the @page margin is the page's margin. A .page drawn 8.5 x 11 in with its
+     own padding and "never split" was bigger than the printable area; Safari's Save as PDF then
+     came out blank. */
+  .page{ width:auto; min-height:0; padding:0; page-break-inside:auto; }
 }
+.sc-print, .sc-print *{ -webkit-print-color-adjust:exact; print-color-adjust:exact; }
 </style>
 </head>
 <body>
 <div id="controlbar">
   <button onclick="window.print()">🖨 PRINT / SAVE AS PDF</button>
+  <div class="info" style="color:#fff;"><b>To save a PDF in Safari: File → Export as PDF.</b>
+    The Print button is for printing on paper.</div>
   <div class="info" id="report-info">Loading report...</div>
 </div>
 <div id="pages"></div>
@@ -519,6 +526,7 @@ function buildBundlesReport(data){
   }
   trendsHTML+=pageFooter(4,4);
   p4b.innerHTML=trendsHTML;
+  if(data.trends&&data.trends.html) drawTrendsPage(p4b,data); // ML part 5f
   pages.appendChild(p4b);
   document.getElementById('report-info').textContent=
     'BUNDLES REPORT — '+(profile?profile.name:'')
@@ -557,7 +565,10 @@ function buildCareerReport(data){
   const p1=document.createElement('div');
   p1.className='page';
   let mlHTML='';
-  if(ml&&ml.confidence>=0.10){
+  // ML part 5f: the scouting report (data.scout) replaces the old ML block; old block kept
+  // only for exports without it, removed with the old ML
+  const nS=data.scout&&data.scout.pages?data.scout.pages.length:0,CT=4+nS;
+  if(!nS&&ml&&ml.confidence>=0.10){
     const confPct=Math.round(ml.confidence*100);
     mlHTML='<div class="section-label">WHAT THE BATTER HAS LEARNED</div>'
       +'<div style="background:#fff8f0;border:2px solid #92400e;border-radius:6px;padding:10px;margin-bottom:8px;">'
@@ -653,8 +664,19 @@ function buildCareerReport(data){
     +statBox('R / GAME',careerR.toFixed(1),'#991b1b')
     +'</div>'
     +mlHTML
-    +pageFooter(1,4);
+    +pageFooter(1,CT);
   pages.appendChild(p1);
+  if(nS){ // ML part 5f: "What the batter has learned" from the scouting report
+    data.scout.pages.forEach(function(html,i){
+      const p=document.createElement('div');
+      p.className='page';
+      p.innerHTML=pageHeader('CAREER REPORT',profile,data.generatedAt)
+        +'<div class="section-label">WHAT THE BATTER HAS LEARNED'+(i?' (CONTINUED)':'')+'</div>'
+        +'<div class="sc-print">'+html+'</div>'
+        +pageFooter(2+i,CT);
+      pages.appendChild(p);
+    });
+  }
   // Page 2: Performance trends chart + Career pitch mix
   const p2=document.createElement('div');
   p2.className='page';
@@ -671,7 +693,7 @@ function buildCareerReport(data){
   const p2rest=document.createElement('div');
   p2rest.innerHTML='<div class="section-label">CAREER PITCH MIX</div>'
     +pitchMixHTML(careerPM)
-    +pageFooter(2,4);
+    +pageFooter(2+nS,CT);
   p2.appendChild(p2rest);
   pages.appendChild(p2);
   setTimeout(function(){
@@ -713,7 +735,7 @@ function buildCareerReport(data){
     }).join('')
     +'<div class="section-label">VS LEFT-HANDED VS RIGHT-HANDED BATTERS</div>'
     +handHeatMapsHTML(careerVsLHB,careerVsRHB)
-    +pageFooter(3,4);
+    +pageFooter(3+nS,CT);
   pages.appendChild(p3);
   // Page 4: Home/Away splits + Career count tendencies
   const homeGames=allGames.filter(function(g){return g.homeAway==='HOME';});
@@ -758,7 +780,7 @@ function buildCareerReport(data){
       return '<div class="count-row"><span>COUNT '+ct+'</span>'
         +'<span style="color:'+(PITCH_COLORS[top[0]]||'#0c4a6e')+'">'+top[0]+' '+pct+'% ('+top[1]+'x)</span></div>';
     }).join('')
-    +pageFooter(4,4);
+    +pageFooter(4+nS,CT);
   pages.appendChild(p4);
   document.getElementById('report-info').textContent=
     'CAREER REPORT — '+(profile?profile.name:'')
@@ -1020,6 +1042,29 @@ function buildSequencesReport(data){
   document.getElementById('report-info').textContent=
     'SEQUENCES REPORT — '+(profile?profile.name:'')
     +' — '+allGames.length+' games — '+formatDate(data.generatedAt);
+}
+// ML part 5f: BUNDLES Trends from the app's trendsView (3 / 5 / 10 games). Starts on the
+// window selected in the app; the buttons in the top bar (not printed) switch it.
+function drawTrendsPage(p,data){
+  const T=data.trends;
+  let N=[3,5,10].indexOf(T.N)>=0?T.N:5;
+  const bar=document.createElement('span');
+  bar.style.cssText='display:flex;gap:6px;align-items:center;';
+  document.getElementById('controlbar').appendChild(bar);
+  const draw=function(){
+    p.innerHTML=pageHeader('BUNDLES REPORT',data.profile,data.generatedAt)
+      +'<div class="section-label">TRENDS & EVOLUTION</div>'
+      +'<div style="font-size:11px;color:#475569;margin-bottom:8px;">Last '+N+' games vs the '
+      +N+' before</div>'
+      +'<div class="sc-print">'+(T.html[N]||'')+'</div>'
+      +pageFooter(4,4);
+    bar.innerHTML='<span class="info">Trends:</span>'+[3,5,10].map(function(n){
+      return '<button data-n="'+n+'" style="'+(n===N?'background:#fff;color:#0c4a6e;':'')+'">'
+        +n+' GAMES</button>';}).join('');
+    bar.querySelectorAll('button').forEach(function(b){
+      b.onclick=function(){N=Number(b.getAttribute('data-n'));draw();};});
+  };
+  draw();
 }
 // Main
 window.onload=function(){

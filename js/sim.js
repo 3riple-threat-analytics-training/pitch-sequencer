@@ -1983,6 +1983,7 @@ function showGameReport(game,title,onClose){
       const exportData={
         tab:'bundles',
         games:history,
+        trends:trendsForExport(history), // ML part 5f
         mlWeights:window._mlWeights||null,
         profile:typeof getProfile==='function'?getProfile():null,
         generatedAt:Date.now()
@@ -3015,6 +3016,7 @@ function showGameReport(game,title,onClose){
       const exportData={
         tab:'career',
         games:history,
+        scout:scoutCareerForExport(history), // ML part 5f
         mlWeights:window._mlWeights||null,
         profile:typeof getProfile==='function'?getProfile():null,
         generatedAt:Date.now()
@@ -7475,8 +7477,9 @@ function scMaps(V,view,pk){
   });
   return h+'</div>';
 }
-function renderScoutCareer(careerTab,allGames,cLabel){
+function renderScoutCareer(careerTab,allGames,cLabel,opt){
   try{
+    const PR=!!(opt&&opt.print); // ML part 5f: PDF copy (no buttons; both charts; all pitches)
     if(typeof scoutReportView!=='function') return;
     const prof=typeof getProfile==='function'?getProfile():null;
     const ars=prof&&Array.isArray(prof.arsenal)?prof.arsenal:[];
@@ -7488,6 +7491,7 @@ function renderScoutCareer(careerTab,allGames,cLabel){
     const P=V.predictability||{};
     cLabel('WHAT THE BATTER HAS LEARNED');
     const wrap=document.createElement('div'); // full width, like the rest of CAREER (Dec 1)
+    if(PR) wrap.setAttribute('data-sc-page','1');
     careerTab.appendChild(wrap);
     const box=document.createElement('div');
     wrap.appendChild(box);
@@ -7537,6 +7541,17 @@ function renderScoutCareer(careerTab,allGames,cLabel){
       +'<div style="font-size:11px;color:#0c4a6e;line-height:1.5;margin-top:4px;">'
       +scChartNote(V.overTime)+'</div>';
     box.innerHTML=h;
+    if(PR){ // PDF: both charts, one after the other, at the page's width
+      const cw=Math.max(260,(opt.width||700)-24);
+      box.querySelector('[data-sc-mode]').remove();
+      const cb=box.querySelector('[data-sc-chart]');
+      cb.innerHTML=scChart(V.overTime,G,cw,'type')
+        +'<div style="height:6px;"></div>'+scChart(V.overTime,G,cw,'loc');
+      const pg2=document.createElement('div');pg2.setAttribute('data-sc-page','2');
+      careerTab.appendChild(pg2); // the charts and their notes get their own page
+      let el=cb.parentNode;
+      while(el){const nx=el.nextSibling;pg2.appendChild(el);el=nx;}
+    } else {
     // the chart is drawn at the panel's real width, and again when the width changes
     const chartBox=box.querySelector('[data-sc-chart]');
     const modeBox=box.querySelector('[data-sc-mode]');
@@ -7556,10 +7571,14 @@ function renderScoutCareer(careerTab,allGames,cLabel){
     if(typeof ResizeObserver==='function') new ResizeObserver(drawChart).observe(chartBox);
     else chartBox.innerHTML=scChart(V.overTime,G,300,mode);
     drawChart();
+    } // end of the screen chart (part 5f)
     if(!V.enough) return;
     // Heat maps with buttons (Rafael, Nov 25): Both / Where you throw / Where they hit + pitch
     const mapsBox=document.createElement('div');
-    wrap.appendChild(mapsBox);
+    if(PR){ // PDF: the heat maps get their own page
+      const w2=document.createElement('div');w2.setAttribute('data-sc-page','3');
+      careerTab.appendChild(w2);w2.appendChild(mapsBox);
+    } else wrap.appendChild(mapsBox);
     let view='both',pk='*';
     const pitches=['*'].concat(Object.keys(V.maps['*']||{}).filter(function(k){return k!=='*';}));
     const btn=function(label,on,val,kind){
@@ -7570,13 +7589,15 @@ function renderScoutCareer(careerTab,allGames,cLabel){
     };
     const draw=function(){
       mapsBox.innerHTML=scSub('WHERE YOU THROW · WHERE THEY HIT')
-        +'<div style="display:flex;gap:4px;margin-bottom:4px;">'
+        +(PR?'<div style="font-size:11px;color:#475569;margin-bottom:6px;">All pitches.</div>'
+        :'<div style="display:flex;gap:4px;margin-bottom:4px;">'
         +btn('Both',view==='both','both','view')
         +btn('Where you throw',view==='throw','throw','view')
         +btn('Where they hit',view==='hit','hit','view')+'</div>'
         +'<div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;">'
-        +pitches.map(function(p){return btn(p==='*'?'All':p,pk===p,p,'pk');}).join('')+'</div>'
-        +scMaps(V,view,pk)
+        +pitches.map(function(p){return btn(p==='*'?'All':p,pk===p,p,'pk');}).join('')+'</div>')
+        +(PR?scMaps(V,view,pk).replace('repeat(auto-fill,minmax(min(210px,46%),1fr))',
+          'repeat(4,1fr)'):scMaps(V,view,pk))
         +'<div style="font-size:11px;color:#475569;margin-top:6px;line-height:1.5;">'
         +'Catcher\'s view, inner zone. Green: where you throw (brighter = more). '
         +'White dots: spots where they hit you more than usual in that count (5+ pitches; '
@@ -7590,7 +7611,7 @@ function renderScoutCareer(careerTab,allGames,cLabel){
     draw();
     // Patterns only you see, speed, coaching
     const rest=document.createElement('div');
-    wrap.appendChild(rest);
+    wrap.appendChild(rest); // on the PDF this lands on the first page, after the boxes
     let r=scSub('PATTERNS ONLY YOU SEE')
       +'<div style="font-size:8px;color:#64748b;margin-bottom:4px;">'
       +'Where your next pitch goes after '
@@ -7645,6 +7666,7 @@ function renderScoutCareer(careerTab,allGames,cLabel){
 // ── ML part 5e: BUNDLES "TRENDS & EVOLUTION" from trendsView (ml.js) ──
 // Read-only. Last N games vs the N before; helped / hurt only beyond normal swings (Nov 27).
 const TRENDS_OLD=false; // the old trends section stays in the code until the old ML is removed
+let TR_SELECTED_N=5; // part 5f: the window shown on screen, for the PDF
 const TR_PARTS={
   count:{name:'Count variety',def:'How mixed your pitch types are in 0-0, 0-2, 1-0 and 3-2 '
     +'(out of 25). Higher = harder to guess what comes in those counts.'},
@@ -7729,6 +7751,7 @@ function renderTrends(bundlesTab,allGames){
     bundlesTab.appendChild(wrap);
     let N=5;
     const draw=function(){
+      TR_SELECTED_N=N;
       const T=trendsView(allGames,N);
       let h='<div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;'
         +'flex-wrap:wrap;"><span style="font-size:10px;color:#475569;">Last</span>';
@@ -7744,4 +7767,29 @@ function renderTrends(bundlesTab,allGames){
     };
     draw();
   }catch(e){console.warn('Trends section not drawn:',e);}
+}
+// ── ML part 5f: what the PDF export needs from the new reports ──
+// Trends for 3, 5 and 10 games (HTML), and the window selected on screen.
+function trendsForExport(games){
+  try{
+    if(typeof trendsView!=='function') return null;
+    const html={};
+    [3,5,10].forEach(function(n){html[n]=trBody(trendsView(games,n));});
+    return {N:TR_SELECTED_N,html:html};
+  }catch(e){console.warn('Trends for the PDF not built:',e);return null;}
+}
+// The CAREER scouting section drawn off screen in its PDF form, as up to three pages of HTML.
+function scoutCareerForExport(games){
+  const box=document.createElement('div');
+  try{
+    box.style.cssText='position:absolute;left:-10000px;top:0;width:700px;';
+    document.body.appendChild(box);
+    const lab=function(t){const d=document.createElement('div');d.className='section-label';
+      d.textContent=t;box.appendChild(d);};
+    renderScoutCareer(box,games,lab,{print:true,width:700});
+    const pages=[1,2,3].map(function(n){const d=box.querySelector('[data-sc-page="'+n+'"]');
+      return d?d.innerHTML:null;}).filter(function(h){return h;});
+    return pages.length?{pages:pages}:null;
+  }catch(e){console.warn('Scouting report for the PDF not built:',e);return null;}
+  finally{if(box.parentNode) box.parentNode.removeChild(box);}
 }

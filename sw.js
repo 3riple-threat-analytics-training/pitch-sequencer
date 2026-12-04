@@ -1,4 +1,4 @@
-const CACHE_NAME='pitchseq-v89';
+const CACHE_NAME='pitchseq-v90';
 
 // All files to cache for offline use
 const FILES_TO_CACHE=[
