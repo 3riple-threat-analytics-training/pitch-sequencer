@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Old vs new ML</title>
+<style>
+  :root{--bg:#fff;--fg:#1f2937;--muted:#6b7280;--line:#d1d5db}
+  @media (prefers-color-scheme:dark){:root{--bg:#111827;--fg:#e5e7eb;--muted:#9ca3af;
+    --line:#374151}}
+  body{background:var(--bg);color:var(--fg);font:14px/1.45 -apple-system,system-ui,sans-serif;
+    margin:0;padding:16px;max-width:1000px}
+  h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:24px 0 6px}
+  p,.muted{color:var(--muted)}label{display:block;margin:10px 0 4px;font-weight:600}
+  input[type=text]{width:100%;max-width:420px;padding:6px;font:inherit;color:inherit;
+    background:transparent;border:1px solid var(--line);border-radius:4px}
+  table{border-collapse:collapse;font-size:12px;margin:6px 0;display:block;overflow-x:auto}
+  th,td{border:1px solid var(--line);padding:3px 6px;text-align:left;white-space:nowrap}
+</style>
+</head>
+<body>
+<h1>Old vs new ML</h1>
+<p>Read-only, localhost only (Dec 4). Loads the app's own code (js/ml.js) and scores, game by
+game, how well each model would have guessed that game's pitches from only the games before
+it: the old ML (<code>computeMLWeights</code>) and the new scouting report
+(<code>scoutTables</code>). Skill = 1 − model loss / blind-guess loss (0% = no better than
+knowing nothing; 100% = never surprised; below 0 = worse than knowing nothing). Both are
+scored on the same pitches: pitch type by count, and location (height and side) by count, from
+each game's saved totals. Nothing is saved or sent anywhere.</p>
+<p>Overfitting check (Dec 5): the same games scored in-sample (the model built from all the
+games, including the one scored) and walk-forward (only the games before it); a small gap means
+the model isn't memorizing its own games. Then the new report's walk-forward skill with other
+smoothing strengths (the app uses 8) and other recency rates (the app uses 0.97).</p>
+<label for="ars">Arsenal for the blind guess (comma-separated)</label>
+<input id="ars" type="text" value="4FB,CH,SL,2FB,SP">
+<label for="file">Game history (.json, a list of games)</label>
+<input id="file" type="file" accept=".json,.txt">
+<div id="out"></div>
+<script src="../js/config.js"></script>
+<script src="../js/zones.js"></script>
+<script src="../js/ml.js"></script>
+<script>
+(function(){
+  'use strict';
+  var out=document.getElementById('out');
+  if(!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)){
+    out.textContent='This page runs on localhost only.';return;
+  }
+  var INNER=['TL','TM','TR','ML','MM','MR','BL','BM','BR'];
+  function esc(s){return String(s).replace(/[&<>]/g,function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c];});}
+  function pc(x){return x===null||x===undefined||!isFinite(x)?'–':Math.round(100*x)+'%';}
+  function table(head,rows){
+    return '<table><tr>'+head.map(function(h){return '<th>'+esc(h)+'</th>';}).join('')+'</tr>'
+      +rows.map(function(r){return '<tr>'+r.map(function(c){return '<td>'+esc(c)+'</td>';})
+      .join('')+'</tr>';}).join('')+'</table>';
+  }
+  // Old ML's location guess: how often he used each of the 9 boxes in the games before
+  // (its zone weights before they were capped at 0.3-2.5), as height and side. Not by count:
+  // the old ML had no location by count.
+  function oldLoc(prior){
+    var agg={},tot=0;
+    prior.forEach(function(g){Object.keys(g.zoneMap||{}).forEach(function(z){
+      if(INNER.indexOf(z)<0) return;agg[z]=(agg[z]||0)+g.zoneMap[z];tot+=g.zoneMap[z];});});
+    var h={},s={};
+    INNER.forEach(function(z){var f=tot>0?(agg[z]||0)/tot:1/9;
+      h[scoutHeight(z)]=(h[scoutHeight(z)]||0)+f;s[scoutSide(z)]=(s[scoutSide(z)]||0)+f;});
+    return {h:h,s:s};
+  }
+  function oldLocAll(prior){return oldLoc(prior);}
+  // Old ML's loss on game g: [type, location] (same targets as scoreGame).
+  function lossOld(W,OL,g){
+    var L=[0,0],ct=g.countTendencies||{};
+    Object.keys(ct).forEach(function(c){Object.keys(ct[c]).forEach(function(pk){
+      var n=ct[c][pk];if(n>0) L[0]+=scoutLoss(W&&W.countWeights[c],pk,n);});});
+    var cz=g.countPitchZoneOutcomes||{};
+    Object.keys(cz).forEach(function(c){Object.keys(cz[c]).forEach(function(pk){
+      Object.keys(cz[c][pk]).forEach(function(o){Object.keys(cz[c][pk][o]).forEach(function(zk){
+        var n=cz[c][pk][o][zk],h=scoutHeight(zk),s=scoutSide(zk);
+        if(n>0&&h&&s) L[1]+=scoutLoss(OL.h,h,n)+scoutLoss(OL.s,s,n);});});});});
+    return L;
+  }
+  // Scores one game. Targets: countTendencies (type by count) and countPitchZoneOutcomes
+  // (location by count), the totals every game since Sep 16 has.
+  function scoreGame(g,prior,ars){
+    var W=computeMLWeights(prior),T=scoutTables(prior,ars),bt=scoutBlindType(T,ars);
+    var OL=oldLoc(prior),L={tO:0,tN:0,tB:0,lO:0,lN:0,lB:0,nT:0,nL:0};
+    var ct=g.countTendencies||{};
+    Object.keys(ct).forEach(function(c){Object.keys(ct[c]).forEach(function(pk){
+      var n=ct[c][pk];if(!(n>0)) return;
+      L.tO+=scoutLoss(W&&W.countWeights[c],pk,n);
+      L.tN+=scoutLoss(scoutTypeDist(T,c,null,null),pk,n);
+      L.tB+=scoutLoss(bt,pk,n);L.nT+=n;
+    });});
+    var bh=SCOUT_BLIND_H,bs=SCOUT_BLIND_S,cz=g.countPitchZoneOutcomes||{};
+    Object.keys(cz).forEach(function(c){
+      var nh=scoutLocDist(T,c,scoutHeight),ns=scoutLocDist(T,c,scoutSide);
+      Object.keys(cz[c]).forEach(function(pk){Object.keys(cz[c][pk]).forEach(function(o){
+        Object.keys(cz[c][pk][o]).forEach(function(zk){
+          var n=cz[c][pk][o][zk],h=scoutHeight(zk),s=scoutSide(zk);
+          if(!(n>0)||!h||!s) return;
+          L.lO+=scoutLoss(OL.h,h,n)+scoutLoss(OL.s,s,n);
+          L.lN+=scoutLoss(nh,h,n)+scoutLoss(ns,s,n);
+          L.lB+=scoutLoss(bh,h,n)+scoutLoss(bs,s,n);L.nL+=n;
+        });});});
+    });
+    return L;
+  }
+  function skill(m,b){return b>0?1-m/b:null;}
+  // The new report's count-level guesses with a chosen smoothing strength k (the app's own
+  // functions use SCOUT_K); same formulas as scoutTypeDist / scoutLocDist without sequences.
+  function typeK(T,c,k){
+    return scoutDist(T.type[c],scoutDist(T.type['*'],scoutBlindType(T,T.arsenal),1),k);}
+  function locK(T,c,fn,k){
+    var base=fn===scoutHeight?SCOUT_BLIND_H:SCOUT_BLIND_S;
+    return scoutDist(scoutGroup(T.zone[c],fn),scoutDist(scoutGroup(T.zone['*'],fn),base,1),k);}
+  // Tables with a chosen recency rate r (the app's scoutTables uses SCOUT_RECENCY).
+  function tablesR(games,ars,r){
+    var T={type:{},zone:{},next1:{},next2:{},nextH1:{},nextH2:{},nextS1:{},nextS2:{},
+      pitches:0,games:0,ordered:0,arsenal:ars||[]},n=games.length;
+    games.forEach(function(g,j){scoutAddGame(T,g,Math.pow(r,n-1-j));});
+    return T;
+  }
+  // New report's loss on game g with tables T and smoothing k: [type, typeBlind, loc, locBlind].
+  function lossNew(T,g,ars,k){
+    var bt=scoutBlindType(T,ars),L=[0,0,0,0],ct=g.countTendencies||{};
+    Object.keys(ct).forEach(function(c){var d=typeK(T,c,k);
+      Object.keys(ct[c]).forEach(function(pk){var n=ct[c][pk];if(!(n>0)) return;
+        L[0]+=scoutLoss(d,pk,n);L[1]+=scoutLoss(bt,pk,n);});});
+    var cz=g.countPitchZoneOutcomes||{};
+    Object.keys(cz).forEach(function(c){
+      var nh=locK(T,c,scoutHeight,k),ns=locK(T,c,scoutSide,k);
+      Object.keys(cz[c]).forEach(function(pk){Object.keys(cz[c][pk]).forEach(function(o){
+        Object.keys(cz[c][pk][o]).forEach(function(zk){
+          var n=cz[c][pk][o][zk],h=scoutHeight(zk),s=scoutSide(zk);
+          if(!(n>0)||!h||!s) return;
+          L[2]+=scoutLoss(nh,h,n)+scoutLoss(ns,s,n);
+          L[3]+=scoutLoss(SCOUT_BLIND_H,h,n)+scoutLoss(SCOUT_BLIND_S,s,n);
+        });});});
+    });
+    return L;
+  }
+  function overfit(games,rows,ars){
+    var h='',from=2,ALL=games.slice(Math.max(0,games.length-SCOUT_MAX_GAMES));
+    // in-sample: one model from all the games, scoring each of them
+    var Tin=scoutTables(ALL,ars),W=computeMLWeights(ALL),OL=oldLocAll(ALL),I=[0,0,0,0,0,0];
+    games.slice(from).forEach(function(g){var L=lossNew(Tin,g,ars,SCOUT_K);
+      I[0]+=L[0];I[1]+=L[1];I[2]+=L[2];I[3]+=L[3];
+      var o=lossOld(W,OL,g);I[4]+=o[0];I[5]+=o[1];});
+    var S=sum(rows,0);
+    h+='<h2>Overfitting check: in-sample vs walk-forward (all scored games)</h2>'
+      +table(['Model','Type: in-sample','Type: walk-forward','Gap','Location: in-sample',
+        'Location: walk-forward','Gap'],[
+        ['New report',pc(skill(I[0],I[1])),pc(skill(S.tN,S.tB)),
+          pts(skill(I[0],I[1])-skill(S.tN,S.tB)),pc(skill(I[2],I[3])),pc(skill(S.lN,S.lB)),
+          pts(skill(I[2],I[3])-skill(S.lN,S.lB))],
+        ['Old ML',pc(skill(I[4],I[1])),pc(skill(S.tO,S.tB)),
+          pts(skill(I[4],I[1])-skill(S.tO,S.tB)),pc(skill(I[5],I[3])),pc(skill(S.lO,S.lB)),
+          pts(skill(I[5],I[3])-skill(S.lO,S.lB))]]);
+    // walk-forward with other smoothing strengths and recency rates
+    var KS=[2,4,8,16,32],RS=[0.90,0.97,1.00],acc={},chk=null;
+    RS.forEach(function(r){KS.forEach(function(k){acc[r+'|'+k]=[0,0,0,0];});});
+    for(var i=from;i<games.length;i++){
+      var prior=games.slice(Math.max(0,i-SCOUT_MAX_GAMES),i);
+      RS.forEach(function(r){var T=tablesR(prior,ars,r);
+        KS.forEach(function(k){var L=lossNew(T,games[i],ars,k),a=acc[r+'|'+k];
+          a[0]+=L[0];a[1]+=L[1];a[2]+=L[2];a[3]+=L[3];});});
+    }
+    var app=acc[SCOUT_RECENCY+'|'+SCOUT_K];
+    chk=app&&Math.abs(skill(app[0],app[1])-skill(S.tN,S.tB))<0.001
+      &&Math.abs(skill(app[2],app[3])-skill(S.lN,S.lB))<0.001;
+    h+='<h2>Walk-forward skill with other settings (new report; app: smoothing '+SCOUT_K
+      +', recency '+SCOUT_RECENCY+')</h2>'
+      +table(['Recency','Smoothing','Type','Location'],[].concat.apply([],RS.map(function(r){
+        return KS.map(function(k){var a=acc[r+'|'+k];
+          return [r+(r===SCOUT_RECENCY?' (app)':''),k+(k===SCOUT_K?' (app)':''),
+            pc(skill(a[0],a[1])),pc(skill(a[2],a[3]))];});})))
+      +'<p>The app\'s setting reproduces the summary above: '+(chk?'yes':'NO (check the tool)')
+      +'. Count-level guesses only (no sequences), as in the summary.</p>';
+    return h;
+  }
+  function pts(x){return x===null||!isFinite(x)?'–':(x>=0?'+':'')+Math.round(100*x)+' pts';}
+  function sum(rows,from){
+    var S={tO:0,tN:0,tB:0,lO:0,lN:0,lB:0,nT:0,nL:0,wT:0,wL:0,g:0};
+    rows.slice(from).forEach(function(r){Object.keys(r.L).forEach(function(k){S[k]+=r.L[k];});
+      S.g++;if(r.L.nT>0&&r.L.tN<r.L.tO) S.wT++;if(r.L.nL>0&&r.L.lN<r.L.lO) S.wL++;});
+    return S;
+  }
+  function show(name,all,ars){
+    var t0=Date.now();
+    var games=all.filter(function(g){return g&&g.countTendencies;})
+      .sort(function(a,b){return (a.date||0)-(b.date||0);});
+    var rows=[];
+    for(var i=2;i<games.length;i++){
+      var prior=games.slice(Math.max(0,i-SCOUT_MAX_GAMES),i);
+      rows.push({g:games[i],before:prior.length,L:scoreGame(games[i],prior,ars)});
+    }
+    var h='<h2>'+esc(name)+'</h2><p>'+all.length+' games in the file; '+games.length
+      +' have the count totals; '+rows.length+' scored (each needs 2+ games before it). '
+      +'Built in '+(Date.now()-t0)+' ms.</p>';
+    var parts=[['All scored games',0],['Last 30',Math.max(0,rows.length-30)],
+      ['Last 10',Math.max(0,rows.length-10)]];
+    h+='<h2>Summary</h2>'+table(['Games','Pitches (type / location)','Type: old','Type: new',
+      'New better (games)','Location: old','Location: new','New better (games)'],
+      parts.map(function(p){var S=sum(rows,p[1]);
+        return [p[0]+' ('+S.g+')',Math.round(S.nT)+' / '+Math.round(S.nL),
+          pc(skill(S.tO,S.tB)),pc(skill(S.tN,S.tB)),S.wT+' of '+S.g,
+          pc(skill(S.lO,S.lB)),pc(skill(S.lN,S.lB)),S.wL+' of '+S.g];}));
+    h+='<p>Pitch type by count: the old ML used its count weights (smoothed toward his mix); '
+      +'the new report uses type by count (smoothed toward his mix, then the blind guess). '
+      +'Location: the old ML had only how often he used each box overall (not by count); the '
+      +'new report uses height and side by count, as the batter does. A pitch type the old ML '
+      +'never saw gets almost no chance, which it pays for in the score.</p>';
+    h+='<h2>Game by game</h2>'+table(['Game date','Games before','Pitches','Type: old',
+      'Type: new','Location: old','Location: new'],rows.map(function(r){var L=r.L;
+        return [new Date(r.g.date).toLocaleDateString(),r.before,Math.round(L.nT),
+          pc(skill(L.tO,L.tB)),pc(skill(L.tN,L.tB)),pc(skill(L.lO,L.lB)),
+          pc(skill(L.lN,L.lB))];}));
+    out.innerHTML=h+'<p>Running the overfitting check…</p>';
+    setTimeout(function(){
+      var t1=Date.now(),o=overfit(games,rows,ars);
+      out.innerHTML=h.replace('<h2>Game by game</h2>',o+'<p>Overfitting check built in '
+        +(Date.now()-t1)+' ms.</p><h2>Game by game</h2>');
+    },20);
+  }
+  document.getElementById('file').addEventListener('change',function(ev){
+    var file=ev.target.files[0];if(!file) return;
+    out.innerHTML='<p>Reading '+esc(file.name)+'…</p>';
+    file.text().then(function(text){
+      var data=JSON.parse(text);
+      if(data&&!Array.isArray(data)&&typeof data.history==='string') data=JSON.parse(data.history);
+      else if(data&&!Array.isArray(data)&&Array.isArray(data.history)) data=data.history;
+      if(!Array.isArray(data)) throw new Error('Expected a list of games.');
+      show(file.name,data,document.getElementById('ars').value.split(',')
+        .map(function(s){return s.trim();}).filter(Boolean));
+    }).catch(function(e){out.textContent='Could not read the file: '+e.message;});
+  });
+})();
+</script>
+</body>
+</html>

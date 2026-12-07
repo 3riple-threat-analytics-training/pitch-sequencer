@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pitcher card: reference tables</title>
+<style>
+  :root{--bg:#fff;--fg:#1f2937;--muted:#6b7280;--line:#d1d5db}
+  @media (prefers-color-scheme:dark){:root{--bg:#111827;--fg:#e5e7eb;--muted:#9ca3af;
+    --line:#374151}}
+  body{background:var(--bg);color:var(--fg);font:14px/1.45 -apple-system,system-ui,sans-serif;
+    margin:0;padding:16px;max-width:1000px}
+  h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:24px 0 6px}
+  p{color:var(--muted)}label{display:block;margin:10px 0 4px;font-weight:600}
+  input[type=text]{width:100%;max-width:300px;padding:6px;font:inherit;color:inherit;
+    background:transparent;border:1px solid var(--line);border-radius:4px}
+  table{border-collapse:collapse;font-size:12px;margin:6px 0;display:block;overflow-x:auto}
+  th,td{border:1px solid var(--line);padding:3px 6px;text-align:left;white-space:nowrap}
+  pre{font-size:11px;white-space:pre-wrap;word-break:break-all;border:1px solid var(--line);
+    padding:8px;border-radius:4px}
+</style>
+</head>
+<body>
+<h1>Pitcher card: reference tables</h1>
+<p>Read-only, localhost only (Dec 7; pitcher-card-design.md section 4). Reads a harness CSV
+(report off), rebuilds each simulated pitcher's games the way the harness played them, and works
+out the card's subjects for every game with the app's own functions (js/ml.js:
+<code>cardResults</code>, <code>cardFinishing</code>, <code>cardMixing</code>,
+<code>cardReadable</code>). The reference pitchers' games give, per level, the spread a new
+player is graded against until he has 20 games of his own. Load one CSV per level; the file at
+the bottom holds every level loaded so far. Nothing is saved or sent anywhere.</p>
+<label for="lvl">Level of this CSV</label>
+<input id="lvl" type="text" value="rec12">
+<label for="who">Reference pitchers (comma-separated)</label>
+<input id="who" type="text" value="P3,P4,P5">
+<label for="file">Harness CSV (report off)</label>
+<input id="file" type="file" accept=".csv,.txt">
+<div id="out"></div>
+<script src="../js/config.js"></script>
+<script src="../js/zones.js"></script>
+<script src="../js/ml.js"></script>
+<script>
+(function(){
+  'use strict';
+  var out=document.getElementById('out'),LEVELS={};
+  if(!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)){
+    out.textContent='This page runs on localhost only.';return;
+  }
+  var SUBJ=[['results','Results (hits + runs per inning)',2],
+    ['finishing','Finishing (2-strike outs share)',2],['mixing','Mixing (out of 100)',0],
+    ['readable','Hard to read (readability)',2]];
+  function esc(s){return String(s).replace(/[&<>]/g,function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c];});}
+  function table(head,rows){
+    return '<table><tr>'+head.map(function(h){return '<th>'+esc(h)+'</th>';}).join('')+'</tr>'
+      +rows.map(function(r){return '<tr>'+r.map(function(c){return '<td>'+esc(c)+'</td>';})
+      .join('')+'</tr>';}).join('')+'</table>';
+  }
+  // Games per pitcher, in the order the harness played them, in the saved-game format the
+  // card functions read: at-bats in order plus the per-game totals.
+  function gamesFromCsv(text){
+    var lines=text.split(/\r?\n/).filter(function(l){return l.trim();});
+    var head=lines.shift().split(',');
+    var col=function(n){var i=head.indexOf(n);if(i<0) throw new Error('No column '+n);return i;};
+    var iP=col('pitcher'),iB=col('block'),iG=col('game'),iI=col('inning'),iBa=col('batter');
+    var iH=col('hand'),iN=col('pitchInAB'),iC=col('countBefore'),iZ=col('zone');
+    var iK=col('pitch'),iO=col('outcome'),iS=col('speed'),iR=col('scoreAfter');
+    var by={},order=0;
+    lines.forEach(function(l){
+      var f=l.split(','),pid=f[iP];
+      var P=by[pid]||(by[pid]={games:{},list:[]});
+      var gk=f[iB]+'/'+f[iG],g=P.games[gk];
+      if(!g){g=P.games[gk]={date:++order,batterAtBats:[],abs:{},inns:{},seq:[],score:0,
+        countTendencies:{},zoneMap:{},sequences:{},velocities:[],veloByPitchType:{},hits:0};
+        P.list.push(g);}
+      var ak=f[iI]+'/'+f[iBa],ab=g.abs[ak];
+      if(!ab){ab=g.abs[ak]={i:g.batterAtBats.length+1,inn:+f[iI],
+        h:f[iH]==='LHB'?'L':'R',t:'GENERIC',p:[]};g.batterAtBats.push(ab);}
+      var sc=+f[iR]||0,runs=Math.max(0,sc-g.score);g.score=Math.max(g.score,sc);
+      ab.p.push({n:+f[iN],pk:f[iK],zk:f[iZ],out:f[iO],c:f[iC],runs:runs});
+      g.inns[f[iI]]=1;
+      var c=f[iC],pk=f[iK],zk=f[iZ],v=+f[iS];
+      g.countTendencies[c]=g.countTendencies[c]||{};
+      g.countTendencies[c][pk]=(g.countTendencies[c][pk]||0)+1;
+      if(zk) g.zoneMap[zk]=(g.zoneMap[zk]||0)+1;
+      if(g.seq.length){var k=g.seq[g.seq.length-1]+'->'+pk;g.sequences[k]=(g.sequences[k]||0)+1;}
+      g.seq.push(pk);
+      if(v>0){g.velocities.push(v);(g.veloByPitchType[pk]=g.veloByPitchType[pk]||[]).push(v);}
+      if(CARD_HITS.indexOf(f[iO])>=0) g.hits++;
+    });
+    Object.keys(by).forEach(function(pid){by[pid].list.forEach(function(g){
+      g.innings=Object.keys(g.inns).length;g.runsAllowed=g.score;
+      g.batterAtBats.forEach(function(ab){ab.p.sort(function(a,b){return a.n-b.n;});});
+      delete g.abs;delete g.inns;delete g.seq;delete g.score;
+    });});
+    return by;
+  }
+  function quantiles(vals){
+    var s=vals.slice().sort(function(a,b){return a-b;}),q=[];
+    for(var k=0;k<=20;k++){
+      var x=k/20*(s.length-1),i=Math.floor(x),fr=x-i;
+      q.push(s.length?Math.round(10000*(s[i]+(i+1<s.length?fr*(s[i+1]-s[i]):0)))/10000:null);
+    }
+    return q;
+  }
+  function median(v){var q=quantiles(v);return q[10];}
+  function show(name,text){
+    var t0=Date.now(),lvl=document.getElementById('lvl').value.trim();
+    var who=document.getElementById('who').value.split(',').map(function(s){return s.trim();})
+      .filter(Boolean);
+    var by=gamesFromCsv(text),ars={},vals={},per=[];
+    Object.keys(by).forEach(function(pid){by[pid].list.forEach(function(g){
+      g.batterAtBats.forEach(function(ab){ab.p.forEach(function(q){ars[q.pk]=1;});});});});
+    ars=Object.keys(ars);
+    SUBJ.forEach(function(s){vals[s[0]]=[];});
+    Object.keys(by).sort().forEach(function(pid){
+      var L=by[pid].list,pv={results:[],finishing:[],mixing:[],readable:[]};
+      L.forEach(function(g,i){
+        var r={results:cardResults(g),finishing:cardFinishing(g),mixing:cardMixing(g),
+          readable:cardReadable(g,L.slice(0,i),ars)};
+        SUBJ.forEach(function(s){if(r[s[0]]) pv[s[0]].push(r[s[0]].v);});
+      });
+      per.push([pid+(who.indexOf(pid)>=0?' (reference)':''),L.length].concat(SUBJ.map(function(s){
+        var m=median(pv[s[0]]);return m===null?'–':m.toFixed(s[2]);})));
+      if(who.indexOf(pid)>=0) SUBJ.forEach(function(s){vals[s[0]]=vals[s[0]].concat(pv[s[0]]);});
+    });
+    var refGames=who.reduce(function(a,p){return a+(by[p]?by[p].list.length:0);},0);
+    LEVELS[lvl]={games:refGames,pitchers:who.join('+')};
+    SUBJ.forEach(function(s){LEVELS[lvl][s[0]]=quantiles(vals[s[0]]);});
+    var h='<h2>'+esc(name)+' — level '+esc(lvl)+'</h2><p>'+Object.keys(by).length
+      +' pitchers; reference: '+esc(who.join(', '))+' ('+refGames+' games). Arsenal for the '
+      +'blind guess: '+esc(ars.join(', '))+'. Built in '+(Date.now()-t0)+' ms.</p>';
+    h+='<h2>Median per pitcher</h2>'+table(['Pitcher','Games'].concat(SUBJ.map(function(s){
+      return s[1];})),per);
+    h+='<h2>Reference spread (5% steps: min, 5%, 10% … 95%, max)</h2>'
+      +table(['Subject'].concat([0,25,50,75,100].map(function(p){return p+'%';})),
+        SUBJ.map(function(s){var q=LEVELS[lvl][s[0]];
+          return [s[1]].concat([0,5,10,15,20].map(function(k){
+            return q[k]===null?'–':q[k].toFixed(s[2]);}));}));
+    var js='// Pitcher card reference tables (pitcher-card-design.md section 4), made with\n'
+      +'// tools/card-reference.html from harness runs (report off). Per level: the 21\n'
+      +'// quantiles (0%, 5% ... 100%) of each subject over the reference pitchers\' games.\n'
+      +'const CARD_REFERENCE={\n'+Object.keys(LEVELS).map(function(k){
+        return ' '+JSON.stringify(k)+':'+JSON.stringify(LEVELS[k]);}).join(',\n')+'\n};\n';
+    h+='<h2>File for the app: js/card-reference.js (levels loaded: '
+      +esc(Object.keys(LEVELS).join(', '))+')</h2><button id="dl">Download card-reference.js'
+      +'</button><pre>'+esc(js)+'</pre>';
+    out.innerHTML=h;
+    document.getElementById('dl').onclick=function(){
+      var a=document.createElement('a');
+      a.href=URL.createObjectURL(new Blob([js],{type:'text/javascript'}));
+      a.download='card-reference.js';a.click();
+    };
+  }
+  document.getElementById('file').addEventListener('change',function(ev){
+    var file=ev.target.files[0];if(!file) return;
+    out.innerHTML='<p>Reading '+esc(file.name)+'… (a full run takes a few seconds)</p>';
+    file.text().then(function(text){setTimeout(function(){
+      try{show(file.name,text);}catch(e){out.textContent='Could not read the file: '+e.message;}
+    },20);}).catch(function(e){out.textContent='Could not read the file: '+e.message;});
+  });
+})();
+</script>
+</body>
+</html>

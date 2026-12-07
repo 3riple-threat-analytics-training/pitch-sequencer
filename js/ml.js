@@ -964,3 +964,41 @@ function trendsView(games,N){
   return {enough:true,N:N,games:gs.length,ownSwings:sw.own,swings:S,before:before,now:now,
     damageChange:dmg,damageUnusual:dmgUnusual,parts:parts,best:pick('helped'),worst:pick('hurt')};
 }
+// ── Pitcher card (pitcher-card-design.md, Dec 7): one value per subject for one game ──
+// Read-only; used by the card and by tools/card-reference.html. Each returns
+// {v: value, n: how much data it rests on} or null when the game can't be scored.
+const CARD_OUTS=['STRIKEOUT','GROUND OUT','POP FLY'];
+const CARD_HITS=['SINGLE','DOUBLE','TRIPLE','HOME RUN'];
+// Results: hits + runs per inning (lower is better).
+function cardResults(g){
+  const inn=g&&g.innings||0;if(!(inn>0)) return null;
+  return {v:((g.hits||0)+(g.runsAllowed||0))/inn,n:inn};
+}
+// Finishing: pitches thrown with 2 strikes that ended the at-bat: share that were outs
+// (strikeout, ground out, pop fly) rather than hits or walks (higher is better).
+function cardFinishing(g){
+  let good=0,bad=0;
+  viewEvents(g).forEach(function(e){
+    if(String(e.c||'').split('-')[1]!=='2') return;
+    if(CARD_OUTS.indexOf(e.out)>=0) good+=e.n;
+    else if(CARD_HITS.indexOf(e.out)>=0||e.out==='WALK') bad+=e.n;
+  });
+  return good+bad>0?{v:good/(good+bad),n:good+bad}:null;
+}
+// Mixing: the Trends variety score for this one game, out of 100 (higher is better).
+function cardMixing(g){
+  const w=[g];
+  const s=trendCountPart(w).score+trendZonePart(w).score+trendSeqPart(w).score
+    +trendSpeedPart(w).score;
+  return {v:s,n:Object.keys(g.zoneMap||{}).reduce(function(a,z){return a+g.zoneMap[z];},0)};
+}
+// Hard to read: how well the scouting report built from the games before it would have
+// guessed this game (type and location skill, averaged; lower is better). Needs 2+ games.
+function cardReadable(g,prior,arsenal){
+  const gs=(prior||[]).filter(scoutHasData).slice(-SCOUT_MAX_GAMES);
+  if(gs.length<2||!scoutHasData(g)) return null;
+  const T=scoutTables(gs,arsenal),L=scoutScoreGame(T,g,arsenal);
+  const t=L.typeBlind>0?1-L.type/L.typeBlind:null,l=L.locBlind>0?1-L.loc/L.locBlind:null;
+  if(t===null&&l===null) return null;
+  return {v:t===null?l:(l===null?t:(t+l)/2),n:Math.round(L.n)};
+}
