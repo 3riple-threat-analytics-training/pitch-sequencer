@@ -948,6 +948,7 @@ STEP FWD ▶▶</button>
 </script>
 <script src="js/firebase.js"></script>
 <script src="js/ml.js"></script>
+<script src="js/card-reference.js"></script>
 <script src="js/data.js"></script>
 <script src="js/config.js"></script>
 <script src="js/pitches.js"></script>
@@ -1174,6 +1175,13 @@ document.addEventListener('fbAuthStateChanged',function(e){
 
 if('serviceWorker' in navigator){
   window.addEventListener('load',()=>{
+    // Dec 8: no service worker on localhost (preview 8766, harness 8765), so new files show at
+    // once; any old one there is removed. The live site is unchanged.
+    if(/^(localhost|127\.0\.0\.1)$/.test(location.hostname)){
+      navigator.serviceWorker.getRegistrations().then(rs=>rs.forEach(r=>r.unregister()));
+      if(window.caches) caches.keys().then(ks=>ks.forEach(k=>caches.delete(k)));
+      return;
+    }
     navigator.serviceWorker.register('./sw.js')
       .then(reg=>console.log('Service worker registered:',reg.scope))
       .catch(err=>console.log('Service worker failed:',err));

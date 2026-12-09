@@ -618,6 +618,7 @@ function showGameSummary(){
     // Auto-trigger bundle report after every 10 games once 20+ games exist
     const shouldShowBundle=totalGames>=20&&totalGames%10===0;
     const bundleNumber=Math.floor(totalGames/10);
+    const openFull=function(tab){ // pitcher card (Dec 8): the full report opens from the card
     showGameReport(game,'GAME REPORT',function(){
       if(shouldShowBundle){
         const congOverlay=document.createElement('div');
@@ -647,6 +648,10 @@ function showGameSummary(){
         },2500);
       }
     });
+    if(tab) setTimeout(function(){
+      const b=document.getElementById('report-tab-'+tab);if(b) b.click();},150);
+    };
+    if(!showPitcherCard(history,openFull)) openFull(null);
   }catch(e){alert('Could not load game report.');}
 }
 function showGameReport(game,title,onClose){
@@ -4138,23 +4143,7 @@ function showGameReport(game,title,onClose){
     const cpProfile=typeof getProfile==='function'?getProfile():null;
     const cpArsenal=cpProfile&&cpProfile.arsenal?cpProfile.arsenal:[];
     // Pitch family safety rules
-    const PITCH_SAFE_ZONES={
-      '4FB':['TL','TM','TR','ML','MM','MR','BL','BM','BR','TOP-EDG','BOT-EDG','LFT-EDG','RGT-EDG'],
-      '2FB':['ML','MM','MR','BL','BM','BR','BOT-EDG'],
-      'SK': ['ML','MM','MR','BL','BM','BR','BOT-EDG','CLO-L','CLO-M','CLO-R'],
-      'CT': ['TL','TM','TR','ML','MM','MR','LFT-EDG','RGT-EDG'],
-      'FK': ['BL','BM','BR','BOT-EDG','CLO-L','CLO-M','CLO-R'],
-      'SL': ['ML','MM','MR','BL','BM','BR','BOT-EDG','CLO-L','CLO-M','CLO-R'],
-      'CB': ['ML','MM','MR','BL','BM','BR','BOT-EDG','CLO-L','CLO-M','CLO-R'],
-      'SWP':['ML','MM','MR','BL','BM','BR','BOT-EDG','CLO-L','CLO-M','CLO-R'],
-      'SLV':['ML','MM','MR','BL','BM','BR','BOT-EDG'],
-      'KC': ['BL','BM','BR','BOT-EDG'],
-      'CH': ['ML','MM','MR','BL','BM','BR','BOT-EDG','CLO-L','CLO-M','CLO-R'],
-      'SCR':['ML','MM','MR','BL','BM','BR'],
-      'EPH':['TL','TM','TR','ML','MM','MR','BL','BM','BR'],
-      'SP': ['BL','BM','BR','BOT-EDG','CLO-L','CLO-M','CLO-R'],
-      'KN': ['TL','TM','TR','ML','MM','MR','BL','BM','BR']
-    };
+    const PITCH_SAFE_ZONES=CARD_SAFE_ZONES; // moved to the top level (pitcher card, Dec 8)
     const FASTBALL_FAMILY=['4FB','2FB','SK','CT','FK'];
     const BREAKING_FAMILY=['SL','CB','SWP','SLV','KC'];
     const OFFSPEED_FAMILY=['CH','SCR','EPH','SP','KN'];
@@ -7792,4 +7781,264 @@ function scoutCareerForExport(games){
     return pages.length?{pages:pages}:null;
   }catch(e){console.warn('Scouting report for the PDF not built:',e);return null;}
   finally{if(box.parentNode) box.parentNode.removeChild(box);}
+}
+// ── Pitcher report card (pitcher-card-design.md, step 2, Dec 8) ──
+// One card at the end of every saved game, before the full report: grades against his own
+// games (and, until he has 20, a typical pitcher at his level), three heat maps, what the
+// batters learned, and buttons into the full report. Read-only: nothing is saved yet.
+const CARD_LEVELS=['rec10','rec12','club10','club12','comp13','hsjv','hsvar','college','pro'];
+const CARD_POOL=20;      // his own last 20 games (design section 4)
+const CARD_MIN_BEST=5;   // personal bests from game 5
+const CARD_CUTS=[[0.75,'A'],[0.45,'B'],[0.15,'C']]; // today beats 75% / 45% / 15% of the pool
+const CARD_PTS={A:4,B:3,C:2,D:1};
+const CARD_GPA=[[3.7,'A'],[3.35,'A−'],[3.0,'B+'],[2.7,'B'],[2.35,'B−'],[2.0,'C+'],
+  [1.7,'C'],[1.35,'C−'],[1.15,'D+']];
+const CARD_SUBJ=[
+  {k:'results',name:'Results',kind:'res',lower:true},
+  {k:'finishing',name:'Finishing',kind:'res',lower:false},
+  {k:'readable',name:'Hard to read',kind:'proc',lower:true},
+  {k:'mixing',name:'Mixing',kind:'proc',lower:false}];
+// Where each pitch type is safe (moved here from COUNTER, unchanged).
+const CARD_SAFE_ZONES={
+  '4FB':['TL','TM','TR','ML','MM','MR','BL','BM','BR','TOP-EDG','BOT-EDG','LFT-EDG','RGT-EDG'],
+  '2FB':['ML','MM','MR','BL','BM','BR','BOT-EDG'],
+  'SK': ['ML','MM','MR','BL','BM','BR','BOT-EDG','CLO-L','CLO-M','CLO-R'],
+  'CT': ['TL','TM','TR','ML','MM','MR','LFT-EDG','RGT-EDG'],
+  'FK': ['BL','BM','BR','BOT-EDG','CLO-L','CLO-M','CLO-R'],
+  'SL': ['ML','MM','MR','BL','BM','BR','BOT-EDG','CLO-L','CLO-M','CLO-R'],
+  'CB': ['ML','MM','MR','BL','BM','BR','BOT-EDG','CLO-L','CLO-M','CLO-R'],
+  'SWP':['ML','MM','MR','BL','BM','BR','BOT-EDG','CLO-L','CLO-M','CLO-R'],
+  'SLV':['ML','MM','MR','BL','BM','BR','BOT-EDG'],
+  'KC': ['BL','BM','BR','BOT-EDG'],
+  'CH': ['ML','MM','MR','BL','BM','BR','BOT-EDG','CLO-L','CLO-M','CLO-R'],
+  'SCR':['ML','MM','MR','BL','BM','BR'],
+  'EPH':['TL','TM','TR','ML','MM','MR','BL','BM','BR'],
+  'SP': ['BL','BM','BR','BOT-EDG','CLO-L','CLO-M','CLO-R'],
+  'KN': ['TL','TM','TR','ML','MM','MR','BL','BM','BR']
+};
+function cardRefFor(level){
+  if(typeof CARD_REFERENCE==='undefined') return null;
+  if(CARD_REFERENCE[level]) return {lvl:level,t:CARD_REFERENCE[level]};
+  const i=CARD_LEVELS.indexOf(level);let best=null,bd=99;
+  Object.keys(CARD_REFERENCE).forEach(function(k){
+    const j=CARD_LEVELS.indexOf(k),d=(i<0||j<0)?50:Math.abs(i-j);if(d<bd){bd=d;best=k;}});
+  return best?{lvl:best,t:CARD_REFERENCE[best]}:null;
+}
+// Share of a list that today beats (ties count half).
+function cardBeats(list,v,lower){
+  if(!list||!list.length) return null;
+  let w=0;list.forEach(function(x){if(x===v) w+=0.5;else if(lower?x>v:x<v) w+=1;});
+  return w/list.length;
+}
+function cardLetter(p){
+  for(let i=0;i<CARD_CUTS.length;i++) if(p>=CARD_CUTS[i][0]) return CARD_CUTS[i][1];
+  return 'D';}
+function cardGpaLetter(x){
+  for(let i=0;i<CARD_GPA.length;i++) if(x>=CARD_GPA[i][0]) return CARD_GPA[i][1];
+  return 'D';}
+// Thin = too little to grade fully (Dec 8): shown faded, half weight in the overall.
+function cardThin(k,r){return (k==='finishing'&&r.n<5)||(k==='results'&&r.n<1)
+  ||(k==='mixing'&&r.n<30);}
+// A perfect value is always an A (Dec 8): every 2-strike at-bat finished, or no hits or runs.
+function cardPerfect(k,r){return (k==='finishing'&&r.v>=1)||(k==='results'&&r.v<=0);}
+// Like with like (Dec 8): games of 2+ innings are compared with his other games of 2+ innings,
+// shorter games with shorter games.
+function cardLong(g){return (g.innings||0)>=2;}
+// Every game graded in order, each against the games before it (design section 4).
+function cardGradeAll(games,level,ars){
+  const ref=cardRefFor(level);
+  const vals=games.map(function(g,i){
+    return {results:cardResults(g),finishing:cardFinishing(g),mixing:cardMixing(g),
+      readable:cardReadable(g,games.slice(Math.max(0,i-SCOUT_MAX_GAMES),i),ars)};});
+  return games.map(function(g,i){
+    const sub={};
+    CARD_SUBJ.forEach(function(s){
+      const r=vals[i][s.k];if(!r){sub[s.k]=null;return;}
+      const own=[],long=cardLong(games[i]);
+      for(let j=i-1;j>=0&&own.length<CARD_POOL;j--){const o=vals[j][s.k];
+        if(o&&cardLong(games[j])===long) own.push(o.v);}
+      const pOwn=cardBeats(own,r.v,s.lower),pRef=ref?cardBeats(ref.t[s.k],r.v,s.lower):null;
+      if(pOwn===null&&pRef===null){sub[s.k]=null;return;}
+      const w=own.length/CARD_POOL;
+      const p=cardPerfect(s.k,r)?1:(pRef===null?pOwn:(pOwn===null?pRef:w*pOwn+(1-w)*pRef));
+      sub[s.k]={v:r.v,n:r.n,p:p,letter:cardLetter(p),thin:cardThin(s.k,r)};
+    });
+    const grp=function(kind){let t=0,w=0;CARD_SUBJ.filter(function(x){return x.kind===kind;})
+      .forEach(function(x){const o=sub[x.k];if(!o) return;const ww=o.thin?0.5:1;
+        t+=ww*CARD_PTS[o.letter];w+=ww;});return w?t/w:null;};
+    const a=grp('proc'),b=grp('res'),gpa=a===null?b:(b===null?a:(a+b)/2);
+    const same=games.slice(0,i).filter(function(x){return cardLong(x)===cardLong(g);}).length;
+    return {sub:sub,gpa:gpa,overall:gpa===null?null:cardGpaLetter(gpa),
+      own:Math.min(CARD_POOL,same),ref:ref?ref.lvl:null};
+  });
+}
+// One line of personal bests for the last game (design section 5), or null.
+function cardBest(G){
+  const i=G.length-1,t=G[i];
+  if(i+1<CARD_MIN_BEST||!t||t.gpa===null) return null;
+  const prev=G.slice(0,i);
+  if(prev.every(function(x){return x.gpa===null||x.gpa<t.gpa;})) return 'Best overall grade yet!';
+  let run=0;for(let j=i;j>=0&&G[j].gpa!==null&&G[j].gpa>=2.7;j--) run++;
+  if(run>=3) return run+' games in a row B or better';
+  const rank=function(l){return l?CARD_PTS[l]:0;};
+  for(let k=0;k<CARD_SUBJ.length;k++){
+    const s=CARD_SUBJ[k],o=t.sub[s.k];if(!o) continue;
+    if(prev.every(function(x){return !x.sub[s.k]||rank(x.sub[s.k].letter)<rank(o.letter);}))
+      return 'Best '+s.name+' grade yet!';
+  }
+  return null;
+}
+// "The batters learned" (design section 6): a habit from the scouting report that he did again
+// today and that has cost him hits or runs; the costliest one. Null when none qualifies.
+function cardPattern(games,ars){
+  const today=games[games.length-1];
+  let R=null;
+  try{const id=typeof currentPlayerId==='function'?currentPlayerId():null;
+    R=JSON.parse(localStorage.getItem('pitchseq-scout-'+id)||'null');}catch(e){R=null;}
+  if(!R||!R.tables) R=buildScoutingReport(games,ars);
+  const V=scoutReportView(games,R,ars);
+  if(!V.enough) return null;
+  const cands=V.tells.filter(function(t){return t.counts;})
+    .concat(V.overall.filter(function(t){return t.edge>=VIEW_MIN_EDGE;}));
+  const inSit=function(t,e){return t.kind==='sequence'?(e.ordered&&e.p1===t.key)
+    :(t.key==='*'||e.c===t.key);};
+  const valOf=function(t,e){return t.kind==='type'||t.kind==='sequence'?e.pk
+    :(t.kind==='height'?scoutHeight(e.zk):scoutSide(e.zk));};
+  const topIn=function(t,g){const c={};viewEvents(g).forEach(function(e){if(!inSit(t,e)) return;
+    const v=valOf(t,e);if(v) c[v]=(c[v]||0)+e.n;});return viewTop(c);};
+  let best=null;
+  cands.forEach(function(t){
+    const cost=(t.cost.hits||0)+(t.cost.runs||0);if(!(cost>0)) return;
+    let n=0,m=0,h=0;
+    viewEvents(today).forEach(function(e){if(!inSit(t,e)) return;n+=e.n;
+      if(valOf(t,e)===t.value){m+=e.n;if(CARD_HITS.indexOf(e.out)>=0) h+=e.n;}});
+    if(n<2||m/n<t.share) return;
+    if(!best||cost>best.cost) best={t:t,cost:cost,hitsToday:h};
+  });
+  if(!best) return null;
+  let row=0;
+  for(let j=games.length-1;j>=0&&topIn(best.t,games[j])===best.t.value;j--) row++;
+  best.row=row;
+  return best;
+}
+function cardPatternText(b){
+  const t=b.t;
+  const val=t.kind==='height'?scHeightWord(t.value):(t.kind==='side'?'the same side':t.value);
+  const head=t.key==='*'?'most of your pitches are '+val
+    :(t.kind==='sequence'?'after '+t.key+' comes '+val:t.key+' = '+val);
+  const sub=(b.row>=2?b.row+' games in a row':'again today')
+    +(b.hitsToday?' · '+b.hitsToday+' hit'+(b.hitsToday>1?'s':'')+' there today':'');
+  return {head:head,sub:sub};
+}
+// Today's three heat maps (design section 3): outs, hits and runs, and "go here instead".
+function cardMaps(games,ars){
+  const today=games[games.length-1],outs={},hits={},use={};
+  viewEvents(today).forEach(function(e){
+    const b=batterNearestBox(e.zk);if(!b) return;
+    if(CARD_OUTS.indexOf(e.out)>=0) outs[b]=(outs[b]||0)+e.n;
+    if(CARD_HITS.indexOf(e.out)>=0) hits[b]=(hits[b]||0)+e.n+(e.runs||0);
+  });
+  const inner=['TL','TM','TR','ML','MM','MR','BL','BM','BR'];
+  games.forEach(function(g){Object.keys(g.zoneMap||{}).forEach(function(z){
+    if(inner.indexOf(z)>=0) use[z]=(use[z]||0)+g.zoneMap[z];});});
+  const go={};
+  inner.slice().sort(function(a,b){return (use[a]||0)-(use[b]||0);}).slice(0,3)
+    .filter(function(z){return ars.some(function(pk){const s=CARD_SAFE_ZONES[pk];
+      return !s||s.indexOf(z)>=0;});})
+    .forEach(function(z){go[z]=1;});
+  return {outs:outs,hits:hits,go:go};
+}
+function cardMapHtml(title,color,rgb,d,showNums){
+  const vals=[];SC_ROWS.forEach(function(r){r.forEach(function(z){vals.push((d||{})[z]||0);});});
+  const mx=Math.max.apply(null,vals.concat([0.0001]));
+  return '<div style="text-align:center;"><div style="font-size:12px;font-weight:700;color:'+color
+    +';margin-bottom:6px;">'+title+'</div><div style="display:inline-grid;'
+    +'grid-template-columns:repeat(3,40px);gap:3px;">'+vals.map(function(v){
+      return '<div style="height:40px;border-radius:4px;background:'+(v>0?'rgba('+rgb+','
+        +Math.max(0.25,v/mx).toFixed(2)+')':'#f1f5f9')+';color:#0f172a;font-size:11px;'
+        +'display:flex;align-items:center;justify-content:center;">'
+        +(showNums&&v>0?Math.round(v):'')+'</div>';}).join('')+'</div></div>';
+}
+function cardTile(name,o,note){
+  const c=!o?'#94a3b8':({A:'#15803d',B:'#0d9488',C:'#d97706',D:'#dc2626'})[o.letter];
+  return '<div style="background:#f8fafc;border-radius:8px;padding:8px 4px;text-align:center;'
+    +(o&&o.thin?'opacity:0.55;':'')+'"><div style="font-family:\'Bebas Neue\',sans-serif;'
+    +'font-size:28px;color:'+c+';line-height:1.1;">'+(o?o.letter:'—')+'</div>'
+    +'<div style="font-size:11px;color:#475569;">'+name+'</div>'
+    +(o&&o.thin?'<div style="font-size:10px;color:#92400e;">'+(name==='Mixing'?'few pitches'
+      :'few at-bats')+'</div>':'')
+    +(!o&&note?'<div style="font-size:10px;color:#64748b;">'+note+'</div>':'')+'</div>';
+}
+// Shows the card for the last saved game; returns false if it can't (the report then opens).
+function showPitcherCard(history,openFull){
+  try{
+    if(!history||!history.length||typeof cardResults!=='function') return false;
+    const prof=typeof getProfile==='function'?getProfile():null;
+    const ars=prof&&Array.isArray(prof.arsenal)?prof.arsenal:[];
+    const level=prof&&prof.ageGroup||'rec12';
+    const games=history.filter(scoutHasData).slice()
+      .sort(function(a,b){return (a.date||0)-(b.date||0);}).slice(-SCOUT_MAX_GAMES);
+    const g=history[history.length-1];
+    if(!games.length||games[games.length-1]!==g) return false;
+    const G=cardGradeAll(games,level,ars),T=G[G.length-1],best=cardBest(G);
+    const pat=cardPattern(games,ars),M=cardMaps(games,ars),n=history.length;
+    const S=function(k){return T.sub[k];};
+    const oc=({A:['#15803d','#f0fdf4'],B:['#0d9488','#f0fdfa'],C:['#d97706','#fffbeb'],
+      D:['#dc2626','#fef2f2']})[(T.overall||'C').charAt(0)];
+    let h='<div style="max-width:560px;margin:0 auto;padding:20px 16px;">'
+      +'<div style="display:flex;justify-content:space-between;align-items:center;'
+      +'margin-bottom:12px;"><div><div style="font-family:\'Bebas Neue\',sans-serif;'
+      +'font-size:24px;letter-spacing:2px;color:#0c4a6e;">YOUR PITCHER REPORT CARD</div>'
+      +'<div style="font-size:11px;color:#475569;">Game '+n+' · '+(g.innings||0)+' inn · '
+      +(g.strikeouts||0)+' K · '+(g.hits||0)+' H · '+(g.runsAllowed||0)+' R</div></div>'
+      +'<div style="text-align:center;background:'+oc[1]+';border-radius:10px;padding:4px 14px;">'
+      +'<div style="font-family:\'Bebas Neue\',sans-serif;font-size:40px;color:'+oc[0]+';'
+      +'line-height:1.1;">'+(T.overall||'—')+'</div><div style="font-size:10px;color:'+oc[0]+';">'
+      +'overall</div></div></div>'
+      +'<div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;">'
+      +cardTile('Results',S('results'))+cardTile('Finishing',S('finishing'))
+      +cardTile('Hard to read',S('readable'),'unlocks at game 3')+cardTile('Mixing',S('mixing'))
+      +cardTile('Homework',null,'coming soon')+'</div>';
+    if(best) h+='<div style="font-size:12px;color:#15803d;margin-top:6px;">★ '+scEsc(best)
+      +'</div>';
+    if(T.own<CARD_POOL){
+      const f=Math.round(T.own/CARD_POOL*10);
+      h+='<div style="font-size:11px;color:#475569;margin-top:8px;">Graded against: typical '
+        +scEsc(T.ref||level)+' pitcher → you <span style="letter-spacing:1px;color:#0c4a6e;">'
+        +'▓'.repeat(f)+'░'.repeat(10-f)+'</span> '+T.own+' of '+CARD_POOL+' games</div>'
+        +'<div style="font-size:11px;color:#64748b;margin-top:2px;">Early grades: one very good '
+        +'or very bad game can move them a lot. They settle as you play more games.</div>';
+    }
+    h+='<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;'
+      +'margin:16px 0;">'+cardMapHtml('Where you got outs','#15803d','34,197,94',M.outs,true)
+      +cardMapHtml('Where they hit you','#dc2626','239,68,68',M.hits,true)
+      +cardMapHtml('Go here instead','#2563eb','59,130,246',M.go,false)+'</div>';
+    if(pat){const p=cardPatternText(pat);
+      h+='<div style="border-left:4px solid #dc2626;background:#fef2f2;padding:8px 12px;'
+        +'margin-bottom:10px;"><div style="font-size:13px;font-weight:700;color:#991b1b;">'
+        +'The batters learned: '+scEsc(p.head)+'</div><div style="font-size:12px;color:#991b1b;">'
+        +scEsc(p.sub)+'</div></div>';
+    } else h+='<div style="border-left:4px solid #15803d;background:#f0fdf4;padding:8px 12px;'
+      +'margin-bottom:10px;font-size:13px;font-weight:700;color:#166534;">No habit the batters '
+      +'can sit on today. Keep mixing.</div>';
+    h+='<div style="font-size:11px;color:#475569;margin:12px 0 6px;">Want to see why?</div>'
+      +'<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;">'
+      +[['CAREER','Heat maps by count · CAREER'],['BATTER','What the batter expected · BATTER'],
+        ['BUNDLES','Am I improving? · BUNDLES'],['COUNTER','Go here instead · COUNTER']]
+        .map(function(b){return '<button data-tab="'+b[0]+'" style="padding:6px 10px;'
+          +'border:1px solid #0c4a6e;background:#fff;color:#0c4a6e;border-radius:6px;'
+          +'font-size:11px;cursor:pointer;">'+b[1]+'</button>';}).join('')+'</div>'
+      +'<button data-tab="" style="width:100%;padding:10px;border:none;border-radius:6px;'
+      +'background:#0c4a6e;color:#fff;font-family:\'Bebas Neue\',sans-serif;font-size:16px;'
+      +'letter-spacing:2px;cursor:pointer;">SEE FULL REPORT</button></div>';
+    const ov=document.createElement('div');
+    ov.id='pitcher-card-overlay';
+    ov.style.cssText='position:fixed;top:0;left:0;width:100%;height:100%;z-index:10000;'
+      +'background:#ffffff;overflow-y:auto;font-family:\'DM Mono\',monospace;';
+    ov.innerHTML=h;
+    ov.querySelectorAll('button[data-tab]').forEach(function(b){
+      b.onclick=function(){ov.remove();openFull(b.getAttribute('data-tab')||null);};});
+    document.body.appendChild(ov);
+    return true;
+  }catch(e){console.warn('Pitcher card not shown:',e);return false;}
 }
