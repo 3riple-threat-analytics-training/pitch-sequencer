@@ -473,6 +473,13 @@ function saveGameHistory(){
     // Load existing history
     const raw=localStorage.getItem('pitchseq-game-history');
     const history=raw?JSON.parse(raw):[];
+    try{ // Pitcher card step 3: the card's data goes into this one save (design section 9)
+      if(typeof cardForGame==='function'){
+        const ars=profile&&Array.isArray(profile.arsenal)?profile.arsenal:[];
+        const c=cardForGame(history.concat([game]),profile&&profile.ageGroup||'rec12',ars);
+        if(c) game.card=c;
+      }
+    }catch(e){console.warn('Pitcher card data not saved:',e);}
     history.push(game);
     localStorage.setItem('pitchseq-game-history',JSON.stringify(history));
     if(typeof updateScoutingReport==='function') updateScoutingReport(); // ML part 3
@@ -7873,13 +7880,14 @@ function cardGradeAll(games,level,ars){
   });
 }
 // One line of personal bests for the last game (design section 5), or null.
-function cardBest(G){
+function cardBest(G,hwRun){
   const i=G.length-1,t=G[i];
   if(i+1<CARD_MIN_BEST||!t||t.gpa===null) return null;
   const prev=G.slice(0,i);
   if(prev.every(function(x){return x.gpa===null||x.gpa<t.gpa;})) return 'Best overall grade yet!';
   let run=0;for(let j=i;j>=0&&G[j].gpa!==null&&G[j].gpa>=2.7;j--) run++;
   if(run>=3) return run+' games in a row B or better';
+  if(hwRun>=3) return 'Homework done '+hwRun+' games in a row'; // step 3
   const rank=function(l){return l?CARD_PTS[l]:0;};
   for(let k=0;k<CARD_SUBJ.length;k++){
     const s=CARD_SUBJ[k],o=t.sub[s.k];if(!o) continue;
@@ -7890,7 +7898,7 @@ function cardBest(G){
 }
 // "The batters learned" (design section 6): a habit from the scouting report that he did again
 // today and that has cost him hits or runs; the costliest one. Null when none qualifies.
-function cardPattern(games,ars){
+function cardPattern(games,ars,skip){
   const today=games[games.length-1];
   let R=null;
   try{const id=typeof currentPlayerId==='function'?currentPlayerId():null;
@@ -7908,12 +7916,15 @@ function cardPattern(games,ars){
     const v=valOf(t,e);if(v) c[v]=(c[v]||0)+e.n;});return viewTop(c);};
   let best=null;
   cands.forEach(function(t){
+    if(skip&&skip(t)) return; // step 3: homework skips some habits
     const cost=(t.cost.hits||0)+(t.cost.runs||0);if(!(cost>0)) return;
     let n=0,m=0,h=0;
     viewEvents(today).forEach(function(e){if(!inSit(t,e)) return;n+=e.n;
       if(valOf(t,e)===t.value){m+=e.n;if(CARD_HITS.indexOf(e.out)>=0) h+=e.n;}});
     if(n<2||m/n<t.share) return;
-    if(!best||cost>best.cost) best={t:t,cost:cost,hitsToday:h};
+    const spec=t.key!=='*'; // Dec 10: a count (or after-pitch) habit before an all-game one
+    if(!best||spec>best.spec||(spec===best.spec&&cost>best.cost))
+      best={t:t,cost:cost,hitsToday:h,spec:spec};
   });
   if(!best) return null;
   let row=0;
@@ -7980,11 +7991,17 @@ function showPitcherCard(history,openFull){
       .sort(function(a,b){return (a.date||0)-(b.date||0);}).slice(-SCOUT_MAX_GAMES);
     const g=history[history.length-1];
     if(!games.length||games[games.length-1]!==g) return false;
-    const G=cardGradeAll(games,level,ars),T=G[G.length-1],best=cardBest(G);
-    const pat=cardPattern(games,ars),M=cardMaps(games,ars),n=history.length;
+    const G=cardGradeAll(games,level,ars),T=G[G.length-1],C=g.card||null; // C: saved (step 3)
+    games.forEach(function(x,i){if(x.card&&typeof x.card.gpa==='number') G[i].gpa=x.card.gpa;});
+    let hwRun=0;
+    if(C&&C.hwGrade==='A') for(let j=games.length-1;j>=0;j--){
+      const h=games[j].card?games[j].card.hwGrade:'D';if(h==='D') break;if(h==='A') hwRun++;}
+    const best=cardBest(G,hwRun),ovr=C?C.overall:T.overall;
+    const pat=C?null:cardPattern(games,ars),M=cardMaps(games,ars),n=history.length;
+    const pt=C?C.pat:(pat?cardPatternText(pat):null);
     const S=function(k){return T.sub[k];};
     const oc=({A:['#15803d','#f0fdf4'],B:['#0d9488','#f0fdfa'],C:['#d97706','#fffbeb'],
-      D:['#dc2626','#fef2f2']})[(T.overall||'C').charAt(0)];
+      D:['#dc2626','#fef2f2']})[(ovr||'C').charAt(0)];
     let h='<div style="max-width:560px;margin:0 auto;padding:20px 16px;">'
       +'<div style="display:flex;justify-content:space-between;align-items:center;'
       +'margin-bottom:12px;"><div><div style="font-family:\'Bebas Neue\',sans-serif;'
@@ -7993,14 +8010,21 @@ function showPitcherCard(history,openFull){
       +(g.strikeouts||0)+' K · '+(g.hits||0)+' H · '+(g.runsAllowed||0)+' R</div></div>'
       +'<div style="text-align:center;background:'+oc[1]+';border-radius:10px;padding:4px 14px;">'
       +'<div style="font-family:\'Bebas Neue\',sans-serif;font-size:40px;color:'+oc[0]+';'
-      +'line-height:1.1;">'+(T.overall||'—')+'</div><div style="font-size:10px;color:'+oc[0]+';">'
+      +'line-height:1.1;">'+(ovr||'—')+'</div><div style="font-size:10px;color:'+oc[0]+';">'
       +'overall</div></div></div>'
       +'<div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;">'
       +cardTile('Results',S('results'))+cardTile('Finishing',S('finishing'))
       +cardTile('Hard to read',S('readable'),'unlocks at game 3')+cardTile('Mixing',S('mixing'))
-      +cardTile('Homework',null,'coming soon')+'</div>';
+      +cardTile('Homework',C&&C.hwGrade?{letter:C.hwGrade}:null,
+        C&&C.check&&C.check.status==='nochance'?'no chance':'not graded today')+'</div>';
     if(best) h+='<div style="font-size:12px;color:#15803d;margin-top:6px;">★ '+scEsc(best)
       +'</div>';
+    if(C&&C.check){const k=({met:['#166534','#f0fdf4','#15803d'],missed:['#991b1b','#fef2f2',
+      '#dc2626'],nochance:['#475569','#f1f5f9','#94a3b8']})[C.check.status];
+      h+='<div style="border-left:4px solid '+k[2]+';background:'+k[1]+';padding:8px 12px;'
+        +'margin-top:8px;font-size:13px;color:'+k[0]+';">Last game\'s homework: '
+        +scEsc(C.prevHw||'')+'<div style="font-size:12px;">'+scEsc(C.check.text)+'</div></div>';
+    }
     if(T.own<CARD_POOL){
       const f=Math.round(T.own/CARD_POOL*10);
       h+='<div style="font-size:11px;color:#475569;margin-top:8px;">Graded against: typical '
@@ -8013,7 +8037,7 @@ function showPitcherCard(history,openFull){
       +'margin:16px 0;">'+cardMapHtml('Where you got outs','#15803d','34,197,94',M.outs,true)
       +cardMapHtml('Where they hit you','#dc2626','239,68,68',M.hits,true)
       +cardMapHtml('Go here instead','#2563eb','59,130,246',M.go,false)+'</div>';
-    if(pat){const p=cardPatternText(pat);
+    if(pt){const p=pt;
       h+='<div style="border-left:4px solid #dc2626;background:#fef2f2;padding:8px 12px;'
         +'margin-bottom:10px;"><div style="font-size:13px;font-weight:700;color:#991b1b;">'
         +'The batters learned: '+scEsc(p.head)+'</div><div style="font-size:12px;color:#991b1b;">'
@@ -8021,6 +8045,12 @@ function showPitcherCard(history,openFull){
     } else h+='<div style="border-left:4px solid #15803d;background:#f0fdf4;padding:8px 12px;'
       +'margin-bottom:10px;font-size:13px;font-weight:700;color:#166534;">No habit the batters '
       +'can sit on today. Keep mixing.</div>';
+    if(C&&C.hw){const none=C.hw.kind==='none';
+      h+='<div style="border-left:4px solid '+(none?'#15803d;background:#f0fdf4;color:#166534'
+        :'#2563eb;background:#eff6ff;color:#1e40af')+';padding:8px 12px;margin-bottom:10px;'
+        +'font-size:13px;">'+(none?'<b>No homework.</b> Keep doing what you did.'
+        :'<b>Homework for next game:</b> '+scEsc(C.hw.text))+'</div>';
+    }
     h+='<div style="font-size:11px;color:#475569;margin:12px 0 6px;">Want to see why?</div>'
       +'<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;">'
       +[['CAREER','Heat maps by count · CAREER'],['BATTER','What the batter expected · BATTER'],
@@ -8041,4 +8071,110 @@ function showPitcherCard(history,openFull){
     document.body.appendChild(ov);
     return true;
   }catch(e){console.warn('Pitcher card not shown:',e);return false;}
+}
+// ── Pitcher card step 3: homework (pitcher-card-design.md section 7, Dec 9) ──
+// One homework per game, made from what the batters learned or the weakest subject. It is a
+// standard for the whole next game: mix it, not every time and not never (25-50% of his
+// chances, at least once; blue boxes 20%+), graded only with 3+ chances.
+const CARD_HW_LOW=0.25,CARD_HW_HIGH=0.5,CARD_HW_BLUE=0.2,CARD_HW_MIN=3;
+const CARD_HW_NO_TYPE=['3-0','3-1','2-0']; // a fastball for a strike is often right there
+// The homework for today's game: {kind,key,value,boxes,text}. Kinds: height, type, sequence
+// (from the habit), blue, finish (from a subject at D), none.
+function cardHomework(pat,T,M){
+  const t=pat&&pat.t,boxes=Object.keys(M&&M.go||{});
+  const mk=function(kind,key,value,bx){const hw={kind:kind,key:key===undefined?null:key,
+    value:value===undefined?null:value,boxes:bx||[]};
+    if(kind==='blue'&&!hw.boxes.length) hw.kind='none';
+    hw.text=cardHwText(hw);return hw;};
+  if(t){
+    if(t.kind==='height'||t.kind==='type'||t.kind==='sequence') return mk(t.kind,t.key,t.value);
+    return mk('blue',null,null,boxes);
+  }
+  let low=null;
+  ['finishing','mixing','readable'].forEach(function(k){const o=T&&T.sub[k];
+    if(o&&o.letter==='D'&&(!low||o.p<low.p)) low={k:k,p:o.p};});
+  if(!low) return mk('none');
+  return low.k==='finishing'?mk('finish'):mk('blue',null,null,boxes);
+}
+function cardHwWord(v){return v==='up'?'high':(v==='down'?'low':'middle');}
+function cardHwText(hw){
+  const c=hw.key,w=cardHwWord(hw.value),all=c==='*';
+  if(hw.kind==='height') return all?'Mix your '+w+' pitches: about every other pitch, not '+w
+    :'On '+c+', mix '+w+' with other heights: about every other '+c+', not '+w;
+  if(hw.kind==='type') return all?'Mix your '+hw.value+': about every other pitch, something else'
+    :'On '+c+', mix your '+hw.value+': about every other '+c+', something else';
+  if(hw.kind==='sequence') return 'After '+c+', mix it: about every other time, something'
+    +' other than '+hw.value;
+  if(hw.kind==='blue') return 'Every 5th pitch or so, throw in a blue box';
+  if(hw.kind==='finish') return 'With 2 strikes, change pitch type from your last 2-strike pitch';
+  return 'No homework. Keep doing what you did.';
+}
+// Checks a homework against one game: {status:'met'|'missed'|'nochance', n, m, text}, or null
+// when there was no homework to check.
+function cardHomeworkCheck(hw,g){
+  if(!hw||!hw.kind||hw.kind==='none') return null;
+  const ev=viewEvents(g);let n=0,m=0;const types={};
+  ev.forEach(function(e){
+    if(hw.kind==='finish'){if(String(e.c).slice(-1)!=='2') return;
+      n+=e.n;types[e.pk]=(types[e.pk]||0)+e.n;return;}
+    if(hw.kind==='blue'){if(!e.zk) return;n+=e.n;if(hw.boxes.indexOf(e.zk)>=0) m+=e.n;return;}
+    const inSit=hw.kind==='sequence'?(e.ordered&&e.p1===hw.key):(hw.key==='*'||e.c===hw.key);
+    if(!inSit) return;
+    const v=hw.kind==='height'?scoutHeight(e.zk):e.pk;
+    n+=e.n;if(v===hw.value) m+=e.n;
+  });
+  let status;
+  if(n<CARD_HW_MIN) status='nochance';
+  else if(hw.kind==='finish'){const top=Math.max.apply(null,Object.keys(types)
+    .map(function(k){return types[k];}));m=top;
+    status=top/n<=CARD_HW_HIGH&&Object.keys(types).length>=2?'met':'missed';}
+  else if(hw.kind==='blue') status=m/n>=CARD_HW_BLUE?'met':'missed';
+  else status=m>=1&&m/n>=CARD_HW_LOW&&m/n<=CARD_HW_HIGH?'met':'missed';
+  const r={status:status,n:n,m:m};
+  r.text=cardHwCheckText(hw,r,types);
+  return r;
+}
+function cardHwCheckText(hw,r,types){
+  const pct=function(a,b){return Math.round(100*a/b)+'%';};
+  const sit=hw.kind==='finish'?'2-strike pitches':(hw.kind==='blue'||hw.key==='*'?'pitches'
+    :(hw.kind==='sequence'?'pitches after a '+hw.key:'pitches on '+hw.key));
+  if(r.status==='nochance') return (r.n?'Only '+r.n+' '+(r.n===1?sit.replace('pitches',
+    'pitch'):sit):'No '+sit)+' today, so it isn\'t graded';
+  const head=r.status==='met'?'Done · ':'Not done · ';
+  if(hw.kind==='blue') return head+r.m+' of '+r.n+' pitches in a blue box ('+pct(r.m,r.n)+')';
+  if(hw.kind==='finish'){const k=Object.keys(types).length;
+    return head+'your top 2-strike pitch was '+r.m+' of '+r.n+' ('+pct(r.m,r.n)+'), '
+      +k+' pitch type'+(k>1?'s':'');}
+  const what=hw.kind==='height'?cardHwWord(hw.value):hw.value;
+  if(!r.m) return head+'no '+what+' '+sit+'. Batters can read \'never\' too.';
+  return head+r.m+' of '+r.n+' '+sit+(r.m===1?' was ':' were ')+what+' ('+pct(r.m,r.n)+')';
+}
+// Everything the card needs for the last game of the history, saved with the game as 'card'
+// (design section 9): grades with homework, the homework check, the pattern and new homework.
+// The history must end with today's game. Returns null if it can't be worked out.
+function cardForGame(history,level,ars){
+  const g=history[history.length-1];
+  const games=history.filter(scoutHasData).slice()
+    .sort(function(a,b){return (a.date||0)-(b.date||0);}).slice(-SCOUT_MAX_GAMES);
+  if(!games.length||games[games.length-1]!==g) return null;
+  const G=cardGradeAll(games,level,ars),T=G[G.length-1],M=cardMaps(games,ars);
+  const prev=games.length>1?games[games.length-2]:null;
+  const check=prev&&prev.card&&prev.card.hw?cardHomeworkCheck(prev.card.hw,g):null;
+  const hwGrade=check&&check.status!=='nochance'?(check.status==='met'?'A':'D'):null;
+  const pat=cardPattern(games,ars);
+  const skip=function(t){return t.kind==='type'&&CARD_HW_NO_TYPE.indexOf(t.key)>=0;};
+  const hwPat=pat&&skip(pat.t)?cardPattern(games,ars,skip):pat;
+  const sub={};
+  CARD_SUBJ.forEach(function(s){const o=T.sub[s.k];
+    sub[s.k]=o?{letter:o.letter,p:o.p,v:o.v,n:o.n,thin:!!o.thin}:null;});
+  const grp=function(kind,extra){let t=0,w=0;CARD_SUBJ.forEach(function(x){
+    const o=sub[x.k];if(x.kind!==kind||!o) return;const ww=o.thin?0.5:1;
+    t+=ww*CARD_PTS[o.letter];w+=ww;});
+    if(extra){t+=CARD_PTS[extra];w+=1;}return w?t/w:null;};
+  const a=grp('proc',hwGrade),b=grp('res',null),gpa=a===null?b:(b===null?a:(a+b)/2);
+  const pt=pat?cardPatternText(pat):null;
+  return {v:1,overall:gpa===null?null:cardGpaLetter(gpa),gpa:gpa,sub:sub,hwGrade:hwGrade,
+    check:check?{status:check.status,n:check.n,m:check.m,text:check.text}:null,
+    prevHw:check?prev.card.hw.text:null,hw:cardHomework(hwPat,T,M),
+    pat:pt?{head:pt.head,sub:pt.sub}:null,own:T.own,ref:T.ref||null};
 }
