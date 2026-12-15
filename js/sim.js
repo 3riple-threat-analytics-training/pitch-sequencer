@@ -6359,10 +6359,8 @@ function updateDiamondStats(){
 }
 function handleSimOutcome(pitchName,outcome,speed,pitchKey){
   incrementPitchCount();
-  // Track cumulative game stats
-  if(outcome==='STRIKEOUT') totalStrikeouts++;
-  else if(outcome==='WALK') totalWalks++;
-  else if(['SINGLE','DOUBLE','TRIPLE','HOME RUN'].includes(outcome)) totalHits++;
+  // D2 (Dec 15): totals are counted once, in applySimCountOutcome (edge pitches went through it
+  // already, so counting here too doubled them)
   const effSpeed=typeof speed==='number'?speed:parseInt((document.getElementById('spd')||{}).value,10)||0;
   if(effSpeed) lastPitchSpeed=effSpeed;
   // Track strike pitches this inning for immaculate inning prevention
