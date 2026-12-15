@@ -1,86 +1,71 @@
-const CACHE_NAME='pitchseq-v94';
+const CACHE_NAME='pitchseq-v95';
+// Dec 15 (launch prep): the app's own files are network first, so the first open after an
+// update runs the new code; fixed-version libraries are cache first; everything else (Firebase,
+// sign-in, saves) is never touched by this service worker.
 
-// All files to cache for offline use
-const FILES_TO_CACHE=[
-  './',
-  './index.html',
-  './print.html',
-  './report.html',
-  './css/styles.css',
-  './js/app.js',
-  './js/config.js',
-  './js/pitches.js',
-  './js/zones.js',
-  './js/sim.js',
-  './js/storage.js',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/icon-180.png',
-  'https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Mono:wght@400;500&display=swap',
-  'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js'
+// The app's own files, saved at install for offline use. Fetched with cache:'reload' so the
+// browser's normal cache can't hand the service worker an old copy.
+const APP_FILES=[
+  './','./index.html','./print.html','./report.html','./css/styles.css',
+  './js/firebase.js','./js/ml.js','./js/card-reference.js','./js/data.js','./js/config.js',
+  './js/pitches.js','./js/zones.js','./js/storage.js','./js/sim.js','./js/app.js?v=2',
+  './js/stats.js','./manifest.json',
+  './icons/icon-192.png','./icons/icon-512.png','./icons/icon-180.png'
 ];
+// Libraries whose address includes a fixed version: safe to serve from the saved copy.
+const LIB_PREFIXES=[
+  'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/',
+  'https://cdn.jsdelivr.net/npm/three@0.128.0/',
+  'https://cdn.jsdelivr.net/npm/chart.js@4.4.0/',
+  'https://www.gstatic.com/firebasejs/10.7.1/',
+  'https://fonts.googleapis.com/css2',
+  'https://fonts.gstatic.com/'
+];
+const NET_WAIT_MS=3000; // on a very slow connection, fall back to the saved copy after 3 s
 
-// Install event — cache all files
 self.addEventListener('install',event=>{
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache=>{
-      console.log('Service worker: caching files');
-      // Cache local files first, then try external
-      return cache.addAll(FILES_TO_CACHE.filter(f=>f.startsWith('.')||f.startsWith('/')))
-        .then(()=>{
-          // Try to cache external files separately — fail gracefully if offline
-          return Promise.allSettled(
-            FILES_TO_CACHE.filter(f=>f.startsWith('http')).map(url=>
-              cache.add(url).catch(()=>console.log('Could not cache:',url))
-            )
-          );
-        });
-    }).then(()=>self.skipWaiting())
+    caches.open(CACHE_NAME).then(cache=>Promise.allSettled(APP_FILES.map(f=>
+      fetch(new Request(f,{cache:'reload'})).then(r=>{if(r.ok) return cache.put(f,r);})
+    ))).then(()=>self.skipWaiting())
   );
 });
 
-// Activate event — clean up old caches
+// Delete every older cache (this also removes Firebase responses saved by earlier versions).
 self.addEventListener('activate',event=>{
   event.waitUntil(
-    caches.keys().then(keys=>
-      Promise.all(
-        keys.filter(key=>key!==CACHE_NAME)
-          .map(key=>{
-            console.log('Service worker: deleting old cache',key);
-            return caches.delete(key);
-          })
-      )
-    ).then(()=>self.clients.claim())
+    caches.keys().then(keys=>Promise.all(
+      keys.filter(k=>k!==CACHE_NAME).map(k=>caches.delete(k))
+    )).then(()=>self.clients.claim())
   );
 });
 
-// Fetch event — serve from cache first, fall back to network
+function saveCopy(request,response){
+  if(response&&response.ok&&response.type!=='opaque'){
+    const copy=response.clone();
+    caches.open(CACHE_NAME).then(cache=>cache.put(request,copy));
+  }
+  return response;
+}
+// Network first: a fresh copy when online; the saved copy when offline or after NET_WAIT_MS.
+function networkFirst(request){
+  const fromNet=fetch(request,{cache:'no-cache'}).then(r=>saveCopy(request,r));
+  const timer=new Promise(resolve=>setTimeout(resolve,NET_WAIT_MS));
+  return Promise.race([fromNet,timer.then(()=>caches.match(request))])
+    .then(r=>r||fromNet)
+    .catch(()=>caches.match(request).then(r=>r||
+      (request.mode==='navigate'?caches.match('./index.html'):undefined)));
+}
+// Cache first: for fixed-version libraries only.
+function cacheFirst(request){
+  return caches.match(request).then(r=>r||fetch(request).then(n=>saveCopy(request,n)));
+}
+
 self.addEventListener('fetch',event=>{
-  // Skip non-GET requests
-  if(event.request.method!=='GET') return;
-  
-  event.respondWith(
-    caches.match(event.request).then(cachedResponse=>{
-      if(cachedResponse){
-        // Serve from cache
-        return cachedResponse;
-      }
-      // Not in cache — fetch from network and cache for next time
-      return fetch(event.request).then(networkResponse=>{
-        if(!networkResponse||networkResponse.status!==200||networkResponse.type==='opaque'){
-          return networkResponse;
-        }
-        const responseToCache=networkResponse.clone();
-        caches.open(CACHE_NAME).then(cache=>{
-          cache.put(event.request,responseToCache);
-        });
-        return networkResponse;
-      }).catch(()=>{
-        // Network failed and not in cache — return offline fallback
-        if(event.request.destination==='document'){
-          return caches.match('./index.html');
-        }
-      });
-    })
-  );
+  const req=event.request;
+  if(req.method!=='GET') return;
+  const url=req.url;
+  if(url.startsWith(self.location.origin)){event.respondWith(networkFirst(req));return;}
+  if(LIB_PREFIXES.some(p=>url.startsWith(p))){event.respondWith(cacheFirst(req));return;}
+  // Anything else (Firestore, sign-in, other sites): not handled; the browser fetches it as usual.
 });

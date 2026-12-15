@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>Service worker test (localhost only)</title>
+<pre id="o">registering…</pre>
+<script>
+// Registers the app's sw.js on a spare localhost port (8767), without loading index.html
+// (which removes service workers on localhost). Read-only test page; see harness-plan.md.
+navigator.serviceWorker.register('../sw.js',{scope:'../'})
+  .then(()=>{document.getElementById('o').textContent='registered';})
+  .catch(e=>{document.getElementById('o').textContent='failed: '+e;});
+</script>
