@@ -476,8 +476,11 @@ function saveGameHistory(){
     try{ // Pitcher card step 3: the card's data goes into this one save (design section 9)
       if(typeof cardForGame==='function'){
         const ars=profile&&Array.isArray(profile.arsenal)?profile.arsenal:[];
-        const c=cardForGame(history.concat([game]),profile&&profile.ageGroup||'rec12',ars);
-        if(c) game.card=c;
+        const mine=typeof playerGamesFrom==='function'?playerGamesFrom(raw):history; // step 4
+        const c=cardForGame(mine.concat([game]),profile&&profile.ageGroup||'rec12',ars);
+        if(c){const a=window._cardStop; // step 4: the short-game answer
+          c.stop=a==='had'||a==='test'||a==='skip'?a:null;c.test=a==='test';
+          game.card=c.test?{v:1,stop:'test',test:true}:c;} // a test game gets no grades
       }
     }catch(e){console.warn('Pitcher card data not saved:',e);}
     history.push(game);
@@ -489,8 +492,11 @@ function saveGameHistory(){
   }catch(e){console.error('saveGameHistory error:',e);}
 }
 function endGame(){
+  // Pitcher card step 4: a short game that's going well asks "Why did you stop?" first
+  if(typeof cardAskWhyStop==='function'&&cardAskWhyStop(endGame)) return;
   // Save game history BEFORE resetting data
   saveGameHistory();
+  window._cardStop=undefined; // step 4: the answer was used by this save
   // Ensure tutorial flag is cleared so away opener can fire
   if(typeof window.tutorialActive!=='undefined') window.tutorialActive=false;
   // Randomize first batter handedness for next game
@@ -621,9 +627,9 @@ function showGameSummary(){
     const history=playerGamesFrom(raw); // ML part 1
     if(!history.length){alert('No game data available.');return;}
     const game=history[history.length-1];
-    const totalGames=history.length;
+    const totalGames=history.filter(cardNotTest).length; // step 4: test games don't count
     // Auto-trigger bundle report after every 10 games once 20+ games exist
-    const shouldShowBundle=totalGames>=20&&totalGames%10===0;
+    const shouldShowBundle=cardNotTest(game)&&totalGames>=20&&totalGames%10===0;
     const bundleNumber=Math.floor(totalGames/10);
     const openFull=function(tab){ // pitcher card (Dec 8): the full report opens from the card
     showGameReport(game,'GAME REPORT',function(){
@@ -1281,7 +1287,7 @@ function showGameReport(game,title,onClose){
   const bundlesTab=tabContents['BUNDLES'];
   try{
     const raw=localStorage.getItem('pitchseq-game-history');
-    const allGames=playerGamesFrom(raw); // ML part 1
+    const allGames=playerGamesFrom(raw).filter(cardNotTest); // ML part 1; step 4: no tests
     if(allGames.length<2){
       const msg=document.createElement('div');
       msg.style.cssText='padding:20px;text-align:center;font-size:11px;color:#334155;';
@@ -1991,7 +1997,7 @@ function showGameReport(game,title,onClose){
   bundlesExportBtn.onclick=function(){
     try{
       const raw=localStorage.getItem('pitchseq-game-history');
-      const history=playerGamesFrom(raw); // ML part 1
+      const history=playerGamesFrom(raw).filter(cardNotTest); // ML part 1; step 4
       const exportData={
         tab:'bundles',
         games:history,
@@ -7987,10 +7993,11 @@ function showPitcherCard(history,openFull){
     const prof=typeof getProfile==='function'?getProfile():null;
     const ars=prof&&Array.isArray(prof.arsenal)?prof.arsenal:[];
     const level=prof&&prof.ageGroup||'rec12';
-    const games=history.filter(scoutHasData).slice()
-      .sort(function(a,b){return (a.date||0)-(b.date||0);}).slice(-SCOUT_MAX_GAMES);
     const g=history[history.length-1];
+    const games=history.filter(scoutHasData).filter(function(x){return x===g||cardNotTest(x);})
+      .sort(function(a,b){return (a.date||0)-(b.date||0);}).slice(-SCOUT_MAX_GAMES);
     if(!games.length||games[games.length-1]!==g) return false;
+    if(!cardNotTest(g)) return cardTestCard(games,history.length,openFull); // step 4
     const G=cardGradeAll(games,level,ars),T=G[G.length-1],C=g.card||null; // C: saved (step 3)
     games.forEach(function(x,i){if(x.card&&typeof x.card.gpa==='number') G[i].gpa=x.card.gpa;});
     let hwRun=0;
@@ -8154,7 +8161,7 @@ function cardHwCheckText(hw,r,types){
 // The history must end with today's game. Returns null if it can't be worked out.
 function cardForGame(history,level,ars){
   const g=history[history.length-1];
-  const games=history.filter(scoutHasData).slice()
+  const games=history.filter(scoutHasData).filter(cardNotTest).slice() // step 4: no test games
     .sort(function(a,b){return (a.date||0)-(b.date||0);}).slice(-SCOUT_MAX_GAMES);
   if(!games.length||games[games.length-1]!==g) return null;
   const G=cardGradeAll(games,level,ars),T=G[G.length-1],M=cardMaps(games,ars);
@@ -8177,4 +8184,110 @@ function cardForGame(history,level,ars){
     check:check?{status:check.status,n:check.n,m:check.m,text:check.text}:null,
     prevHw:check?prev.card.hw.text:null,hw:cardHomework(hwPat,T,M),
     pat:pt?{head:pt.head,sub:pt.sub}:null,own:T.own,ref:T.ref||null};
+}
+// ── Pitcher card step 4: "Why did you stop?" (pitcher-card-design.md section 8, Dec 11) ──
+// Asked before the game is saved, only for a short game (under 2 innings) that's going well
+// (hits + runs per inning at or below his median of past games, test games left out; with
+// fewer than 3 past games, his level's reference median). The answer goes into the one save
+// as card.stop ('had' / 'test' / 'skip') and card.test. window._cardStop holds it until then.
+function cardShortGoingWell(){
+  const pitches=(typeof gameSeq!=='undefined'&&gameSeq.length)?gameSeq:
+    (typeof seq!=='undefined'?seq:[]);
+  if(!pitches.length) return null;
+  const inn=typeof scoreboardData!=='undefined'&&scoreboardData.length?
+    scoreboardData.length:Math.max(1,(inningNumber||1)-1);
+  if(inn>=2) return null;
+  const HIT=['SINGLE','DOUBLE','TRIPLE','HOME RUN'];
+  const hits=pitches.filter(function(p){return HIT.indexOf(p.outcome)>=0;}).length||
+    (typeof totalHits!=='undefined'?totalHits:0);
+  const runs=typeof totalScore!=='undefined'?totalScore:0;
+  const k=pitches.filter(function(p){return p.outcome==='STRIKEOUT';}).length;
+  const today=(hits+runs)/inn;
+  const past=playerGamesFrom(localStorage.getItem('pitchseq-game-history'))
+    .filter(function(g){return !(g.card&&g.card.test);}).map(cardResults)
+    .filter(function(r){return r;}).map(function(r){return r.v;})
+    .sort(function(a,b){return a-b;});
+  let med=null;
+  if(past.length>=3) med=(past[(past.length-1)>>1]+past[past.length>>1])/2;
+  else{const prof=typeof getProfile==='function'?getProfile():null;
+    const R=cardRefFor(prof&&prof.ageGroup||'rec12');if(R) med=R.t.results[10];}
+  if(med!==null&&today>med) return null; // a short game with a lot of damage: no question
+  return {inn:inn,k:k,h:hits,r:runs};
+}
+// Shows the question and returns true, or returns false when no question is needed. After an
+// answer it calls done() (endGame again), which then saves.
+function cardAskWhyStop(done){
+  let s=null;
+  try{if(window._cardStop!==undefined) return false;s=cardShortGoingWell();}
+  catch(e){console.warn('Short-game check skipped:',e);return false;}
+  if(!s){window._cardStop=null;return false;}
+  const ov=document.createElement('div');
+  ov.id='card-stop-overlay';
+  ov.style.cssText='position:fixed;top:0;left:0;width:100%;height:100%;z-index:10001;'
+    +'background:rgba(5,8,18,0.6);display:flex;align-items:center;justify-content:center;'
+    +'font-family:\'DM Mono\',monospace;';
+  const btn=function(v,label,sub,quiet){return '<button data-stop="'+v+'" style="display:block;'
+    +'width:100%;text-align:left;padding:10px 12px;margin-top:8px;border-radius:6px;'
+    +'cursor:pointer;background:#fff;color:#0c4a6e;border:1px solid '
+    +(quiet?'transparent':'#0c4a6e')+';font-family:inherit;font-size:14px;">'+label
+    +(sub?'<div style="font-size:11px;color:#475569;margin-top:2px;">'+sub+'</div>':'')
+    +'</button>';};
+  ov.innerHTML='<div style="background:#fff;border-radius:12px;padding:18px 20px;'
+    +'max-width:320px;width:88%;color:#0c4a6e;">'
+    +'<div style="font-family:\'Bebas Neue\',sans-serif;font-size:26px;letter-spacing:1px;">'
+    +'WHY DID YOU STOP?</div>'
+    +'<div style="font-size:12px;color:#475569;">'+s.inn+' inning'+(s.inn===1?'':'s')+' · '
+    +s.k+' K · '+s.h+' H · '+s.r+' R</div>'
+    +btn('had','Had to stop','Graded as usual')
+    +btn('test','Just testing','No grade; left out of your grades, Trends and homework')
+    +btn('skip','Skip','',true)+'</div>';
+  ov.querySelectorAll('button[data-stop]').forEach(function(b){
+    b.onclick=function(){window._cardStop=b.getAttribute('data-stop');ov.remove();done();};});
+  document.body.appendChild(ov);
+  return true;
+}
+// ── Pitcher card step 4: test games (design section 8) ──
+// A game marked "Just testing" is left out of grades and grade comparisons, homework,
+// Trends and the 10-game BUNDLES count; it stays in the scouting report.
+function cardNotTest(g){return !(g&&g.card&&g.card.test);}
+// The short card after a test game: no grades, pattern or homework; today's heat maps and the
+// buttons into the full report. games: his non-test games plus today's, today last.
+function cardTestCard(games,n,openFull){
+  const prof=typeof getProfile==='function'?getProfile():null;
+  const ars=prof&&Array.isArray(prof.arsenal)?prof.arsenal:[];
+  const g=games[games.length-1],M=cardMaps(games,ars);
+  let h='<div style="max-width:560px;margin:0 auto;padding:20px 16px;">'
+    +'<div style="display:flex;justify-content:space-between;align-items:center;'
+    +'margin-bottom:12px;"><div><div style="font-family:\'Bebas Neue\',sans-serif;'
+    +'font-size:24px;letter-spacing:2px;color:#0c4a6e;">YOUR PITCHER REPORT CARD</div>'
+    +'<div style="font-size:11px;color:#475569;">Game '+n+' · '+(g.innings||0)+' inn · '
+    +(g.strikeouts||0)+' K · '+(g.hits||0)+' H · '+(g.runsAllowed||0)+' R</div></div>'
+    +'<div style="background:#f1f5f9;color:#475569;border-radius:8px;padding:6px 12px;'
+    +'font-size:12px;">Test game</div></div>'
+    +'<div style="background:#f1f5f9;color:#475569;border-radius:6px;padding:8px 12px;'
+    +'font-size:13px;">Test game, not graded. It\'s left out of your grades, Trends and '
+    +'homework. Your homework waits for your next game.</div>'
+    +'<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;'
+    +'margin:16px 0;">'+cardMapHtml('Where you got outs','#15803d','34,197,94',M.outs,true)
+    +cardMapHtml('Where they hit you','#dc2626','239,68,68',M.hits,true)
+    +cardMapHtml('Go here instead','#2563eb','59,130,246',M.go,false)+'</div>'
+    +'<div style="font-size:11px;color:#475569;margin:12px 0 6px;">Want to see why?</div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;">'
+    +[['CAREER','Heat maps by count · CAREER'],['BATTER','What the batter expected · BATTER'],
+      ['BUNDLES','Am I improving? · BUNDLES'],['COUNTER','Go here instead · COUNTER']]
+      .map(function(b){return '<button data-tab="'+b[0]+'" style="padding:6px 10px;'
+        +'border:1px solid #0c4a6e;background:#fff;color:#0c4a6e;border-radius:6px;'
+        +'font-size:11px;cursor:pointer;">'+b[1]+'</button>';}).join('')+'</div>'
+    +'<button data-tab="" style="width:100%;padding:10px;border:none;border-radius:6px;'
+    +'background:#0c4a6e;color:#fff;font-family:\'Bebas Neue\',sans-serif;font-size:16px;'
+    +'letter-spacing:2px;cursor:pointer;">SEE FULL REPORT</button></div>';
+  const ov=document.createElement('div');
+  ov.id='pitcher-card-overlay';
+  ov.style.cssText='position:fixed;top:0;left:0;width:100%;height:100%;z-index:10000;'
+    +'background:#ffffff;overflow-y:auto;font-family:\'DM Mono\',monospace;';
+  ov.innerHTML=h;
+  ov.querySelectorAll('button[data-tab]').forEach(function(b){
+    b.onclick=function(){ov.remove();openFull(b.getAttribute('data-tab')||null);};});
+  document.body.appendChild(ov);
+  return true;
 }
