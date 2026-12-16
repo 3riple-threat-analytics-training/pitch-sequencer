@@ -1206,3 +1206,11 @@ body[data-theme="dark"] .stat-bad{color:#f87171;}
   }
 }
 
+/* Dec 16 (launch prep): on touch screens, text fields and dropdowns use 16px letters so iPhone
+   Safari doesn't zoom in when one is tapped (it zooms for anything smaller and stays zoomed).
+   !important also covers the sign-in fields, whose sizes are written in index.html. */
+@media (pointer:coarse){
+  input[type="text"],input[type="email"],input[type="password"],input[type="number"],
+  input[type="search"],input:not([type]),select,textarea{font-size:16px!important;}
+}
+
