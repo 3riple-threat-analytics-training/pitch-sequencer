@@ -33,9 +33,41 @@ function fbCurrentUser(){
   return window._fbUser||null;
 }
 
+// Dec 22 (parent accounts step 1): saving to the cloud needs a parent's confirmed consent.
+// window._fbConsent is 'granted', 'pending' or null (signed out, or not checked yet).
+function fbSaveUser(){
+  const user=fbCurrentUser();
+  return user&&window._fbConsent==='granted'?user:null;
+}
+const CONSENT_NOTICE_VERSION='2026-12-22';
+// The consent record, users/<account>/data/consent. Returns {ok, data} (data null = no record).
+async function fbLoadConsent(){
+  const user=fbCurrentUser();
+  if(!user) return {ok:false,data:null};
+  try{
+    const ref=window._fbFns.doc(window._fbDb,'users',user.uid,'data','consent');
+    const snap=await window._fbFns.getDoc(ref);
+    return {ok:true,data:snap.exists()?snap.data():null};
+  }catch(e){
+    return {ok:false,data:null};
+  }
+}
+// A new record: pending until the parent confirms by email. The email address is kept here so
+// the email script can send the notice (step 2). Returns true if saved.
+async function fbCreateConsentPending(user){
+  try{
+    const ref=window._fbFns.doc(window._fbDb,'users',user.uid,'data','consent');
+    await window._fbFns.setDoc(ref,{status:'pending',email:user.email,
+      noticeVersion:CONSENT_NOTICE_VERSION,createdAt:Date.now()});
+    return true;
+  }catch(e){
+    return false;
+  }
+}
+
 // Firestore helpers
 async function fbSaveProfile(profile){
-  const user=fbCurrentUser();
+  const user=fbSaveUser();
   if(!user) return {success:false,error:'Not signed in'};
   try{
     const ref=window._fbFns.doc(window._fbDb,'users',user.uid,'data','profile');
@@ -60,7 +92,7 @@ async function fbLoadProfile(){
 }
 
 async function fbSavePlans(plans){
-  const user=fbCurrentUser();
+  const user=fbSaveUser();
   if(!user) return {success:false,error:'Not signed in'};
   try{
     const ref=window._fbFns.doc(window._fbDb,'users',user.uid,'data','plans');
@@ -88,7 +120,7 @@ async function fbLoadPlans(){
 }
 
 async function fbSaveGameHistory(game){
-  const user=fbCurrentUser();
+  const user=fbSaveUser();
   if(!user) return {success:false,error:'Not signed in'};
   try{
     const col=window._fbFns.collection(
@@ -120,7 +152,7 @@ async function fbLoadGameHistory(){
 }
 
 async function fbSaveRoster(roster){
-  const user=fbCurrentUser();
+  const user=fbSaveUser();
   if(!user) return {success:false,error:'Not signed in'};
   try{
     const ref=window._fbFns.doc(window._fbDb,'users',user.uid,'data','roster');
@@ -167,7 +199,7 @@ async function fbLoadGamesByAgeGroup(ageGroup){
   }
 }
 async function fbMigrateFromLocalStorage(){
-  const user=fbCurrentUser();
+  const user=fbSaveUser();
   if(!user) return {success:false,error:'Not signed in'};
   try{
     // Migrate profile

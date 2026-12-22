@@ -1,4 +1,4 @@
-const CACHE_NAME='pitchseq-v95';
+const CACHE_NAME='pitchseq-v96';
 // Dec 15 (launch prep): the app's own files are network first, so the first open after an
 // update runs the new code; fixed-version libraries are cache first; everything else (Firebase,
 // sign-in, saves) is never touched by this service worker.
@@ -9,7 +9,7 @@ const APP_FILES=[
   './','./index.html','./print.html','./report.html','./css/styles.css',
   './js/firebase.js','./js/ml.js','./js/card-reference.js','./js/data.js','./js/config.js',
   './js/pitches.js','./js/zones.js','./js/storage.js','./js/sim.js','./js/app.js?v=2',
-  './js/stats.js','./manifest.json',
+  './js/stats.js','./js/consent.js','./manifest.json',
   './icons/icon-192.png','./icons/icon-512.png','./icons/icon-180.png'
 ];
 // Libraries whose address includes a fixed version: safe to serve from the saved copy.

@@ -795,7 +795,7 @@ STEP FWD ▶▶</button>
       background:#06b6d4;color:#fff;font-family:'Bebas Neue',sans-serif;
       font-size:16px;letter-spacing:2px;cursor:pointer;">SIGN IN</button>
     <div style="display:flex;justify-content:space-between;align-items:center;">
-      <button onclick="toggleAuthMode()"
+      <button onclick="openParentSignup()"
         style="background:transparent;border:none;color:#5a8aaa;
         font-family:'DM Mono',monospace;font-size:9px;cursor:pointer;
         text-decoration:underline;" id="auth-toggle-btn">
@@ -813,6 +813,127 @@ STEP FWD ▶▶</button>
         text-decoration:underline;" id="auth-forgot-btn">
         Forgot password?
       </button>
+    </div>
+  </div>
+</div>
+<!-- Dec 22 (parent accounts step 1): create a parent account, with the parent notice (COPPA) -->
+<div id="ps-signup-overlay" style="display:none;position:fixed;top:0;left:0;width:100%;
+  height:100%;background:rgba(5,8,18,0.97);z-index:1150;align-items:flex-start;
+  justify-content:center;overflow-y:auto;">
+  <div style="background:#0a1520;border:1px solid #06b6d4;border-radius:12px;
+    padding:22px 20px;width:100%;max-width:380px;margin:20px;box-sizing:border-box;
+    display:flex;flex-direction:column;gap:10px;font-family:'DM Mono',monospace;">
+    <div style="font-family:'Bebas Neue',sans-serif;font-size:22px;letter-spacing:3px;
+      color:#06b6d4;">CREATE PARENT ACCOUNT</div>
+    <div style="font-size:10px;color:#8fb3c9;line-height:1.5;">
+      For a parent or guardian. Your player plays under your account.</div>
+    <div id="ps-signup-error" style="font-size:9px;color:#f87171;display:none;padding:6px;
+      background:#1a0a0a;border-radius:4px;"></div>
+    <input type="email" id="ps-email" placeholder="Parent email address" autocomplete="email"
+      style="padding:8px 10px;border-radius:6px;border:0.5px solid #1e3a5c;
+      background:#0d1520;color:#e8f4fd;font-family:'DM Mono',monospace;
+      font-size:11px;outline:none;width:100%;box-sizing:border-box;">
+    <input type="password" id="ps-pass" placeholder="Password" autocomplete="new-password"
+      style="padding:8px 10px;border-radius:6px;border:0.5px solid #1e3a5c;
+      background:#0d1520;color:#e8f4fd;font-family:'DM Mono',monospace;
+      font-size:11px;outline:none;width:100%;box-sizing:border-box;">
+    <input type="password" id="ps-pass2" placeholder="Confirm password"
+      autocomplete="new-password"
+      style="padding:8px 10px;border-radius:6px;border:0.5px solid #1e3a5c;
+      background:#0d1520;color:#e8f4fd;font-family:'DM Mono',monospace;
+      font-size:11px;outline:none;width:100%;box-sizing:border-box;">
+    <div style="font-size:10px;color:#06b6d4;letter-spacing:2px;margin-top:4px;">
+      PARENT NOTICE</div>
+    <div id="ps-notice" style="border:0.5px solid #1e3a5c;border-radius:6px;background:#0d1520;
+      padding:10px;font-size:10px;line-height:1.55;color:#c9dfee;max-height:240px;
+      overflow-y:auto;">
+      <p style="margin:0 0 8px;">Pitch Sequencer is a pitching game for young players, made by
+        3riplethreat Analytics and Sports Training. Before your player's games are saved to an
+        account, we need your permission.</p>
+      <p style="margin:0;color:#06b6d4;">What we collect</p>
+      <p style="margin:0;">&bull; Your email address, to run the account and contact you.</p>
+      <p style="margin:0;">&bull; Your player's profile: a name or nickname, throwing hand, age
+        group, top fastball speed and pitch types.</p>
+      <p style="margin:0;">&bull; Game records: each pitch, its location, the count and the
+        result; game plans; the pitcher card and homework.</p>
+      <p style="margin:0 0 8px;">&bull; What the app learns about your player's pitching
+        habits.</p>
+      <p style="margin:0;color:#06b6d4;">How we use it</p>
+      <p style="margin:0;">&bull; To run the game, save progress and show it on your other
+        devices.</p>
+      <p style="margin:0 0 8px;">&bull; To let the practice batter and the reports learn your
+        player's habits.</p>
+      <p style="margin:0;color:#06b6d4;">Who we share it with</p>
+      <p style="margin:0 0 8px;">&bull; No one. We don't sell it, and there are no ads. Google
+        Firebase stores it for us as our service provider.</p>
+      <p style="margin:0;color:#06b6d4;">How long we keep it</p>
+      <p style="margin:0 0 8px;">&bull; While the account is in use. We delete it when you ask,
+        or after 24 months without a sign-in.</p>
+      <p style="margin:0;color:#06b6d4;">Your choices</p>
+      <p style="margin:0;">&bull; You can see, download or delete your player's data, and
+        withdraw permission, at any time in Settings &rarr; Parent controls, or by contacting
+        us (see the privacy policy).</p>
+      <p style="margin:0 0 8px;">&bull; If you don't confirm by email, nothing is saved to the
+        account, and the games stay on this device only.</p>
+      <p style="margin:0;">Tip: use a nickname instead of your child's full name.</p>
+    </div>
+    <label style="display:flex;gap:8px;font-size:10px;line-height:1.5;color:#c9dfee;
+      align-items:flex-start;cursor:pointer;">
+      <input type="checkbox" id="ps-adult" style="margin-top:2px;flex:none;">
+      <span>I am 18 or older and I am the player's parent or legal guardian (or I am the player
+        and 18+).</span></label>
+    <label style="display:flex;gap:8px;font-size:10px;line-height:1.5;color:#c9dfee;
+      align-items:flex-start;cursor:pointer;">
+      <input type="checkbox" id="ps-agree" style="margin-top:2px;flex:none;">
+      <span>I have read the parent notice and agree to the collection and use it
+        describes.</span></label>
+    <button id="ps-signup-btn" onclick="handleParentSignup()"
+      style="padding:10px;border-radius:6px;border:none;background:#06b6d4;color:#fff;
+      font-family:'Bebas Neue',sans-serif;font-size:16px;letter-spacing:2px;
+      cursor:pointer;">CREATE ACCOUNT</button>
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <button onclick="psSignupToSignIn()"
+        style="background:transparent;border:none;color:#5a8aaa;
+        font-family:'DM Mono',monospace;font-size:9px;cursor:pointer;
+        text-decoration:underline;">Have an account? Sign in</button>
+      <button onclick="closeParentSignup()"
+        style="background:transparent;border:0.5px solid #3a5a7a;
+        color:#5a8aaa;font-family:'DM Mono',monospace;font-size:9px;
+        cursor:pointer;padding:4px 10px;border-radius:4px;">CANCEL</button>
+    </div>
+  </div>
+</div>
+<!-- Dec 22 (parent accounts step 1): waiting for the parent to confirm by email -->
+<div id="ps-check-overlay" style="display:none;position:fixed;top:0;left:0;width:100%;
+  height:100%;background:rgba(5,8,18,0.97);z-index:1150;align-items:center;
+  justify-content:center;">
+  <div style="background:#0a1520;border:1px solid #06b6d4;border-radius:12px;
+    padding:22px 20px;width:100%;max-width:380px;margin:20px;box-sizing:border-box;
+    display:flex;flex-direction:column;gap:12px;font-family:'DM Mono',monospace;">
+    <div style="font-family:'Bebas Neue',sans-serif;font-size:22px;letter-spacing:3px;
+      color:#06b6d4;">CHECK YOUR EMAIL</div>
+    <div style="font-size:11px;line-height:1.6;color:#c9dfee;">We're sending an email to
+      <span id="ps-check-email" style="color:#e8f4fd;"></span>. Open it and tap the link to
+      confirm.</div>
+    <div style="font-size:10px;line-height:1.6;color:#8fb3c9;">It can take up to 5 minutes.
+      Check Spam if you don't see it.</div>
+    <div style="font-size:10px;line-height:1.6;color:#8fb3c9;border:0.5px solid #1e3a5c;
+      border-radius:6px;padding:8px 10px;background:#0d1520;">Until you confirm, nothing is
+      saved to the account. Your trial games stay on this device.</div>
+    <div id="ps-check-note" style="font-size:9px;line-height:1.5;color:#f8c471;"></div>
+    <button onclick="consentCheckAgain()"
+      style="padding:10px;border-radius:6px;border:0.5px solid #06b6d4;background:transparent;
+      color:#06b6d4;font-family:'Bebas Neue',sans-serif;font-size:15px;letter-spacing:2px;
+      cursor:pointer;">I'VE CONFIRMED &mdash; CHECK AGAIN</button>
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <button onclick="consentStartOver()"
+        style="background:transparent;border:none;color:#5a8aaa;
+        font-family:'DM Mono',monospace;font-size:9px;cursor:pointer;
+        text-decoration:underline;">Wrong email? Start over</button>
+      <button onclick="consentSignOut()"
+        style="background:transparent;border:none;color:#5a8aaa;
+        font-family:'DM Mono',monospace;font-size:9px;cursor:pointer;
+        text-decoration:underline;">Sign out</button>
     </div>
   </div>
 </div>
@@ -914,6 +1035,9 @@ STEP FWD ▶▶</button>
   import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
   import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js';
   import { getFirestore, doc, setDoc, getDoc, collection, addDoc, getDocs, query, orderBy } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
+  // Dec 22 (parent accounts): for "Wrong email? Start over"
+  import { deleteUser } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js';
+  import { deleteDoc } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
 
   const firebaseConfig = {
     apiKey: "AIzaSyAhQLefELgNCbFSZfUVsyzXWod9WbaJH8Y",
@@ -936,7 +1060,8 @@ STEP FWD ▶▶</button>
     signInWithEmailAndPassword,
     signOut,
     onAuthStateChanged,
-    doc,setDoc,getDoc,collection,addDoc,getDocs,query,orderBy
+    doc,setDoc,getDoc,collection,addDoc,getDocs,query,orderBy,
+    deleteUser,deleteDoc
   };
 
   // Listen for auth state changes
@@ -947,6 +1072,7 @@ STEP FWD ▶▶</button>
   });
 </script>
 <script src="js/firebase.js"></script>
+<script src="js/consent.js"></script>
 <script src="js/ml.js"></script>
 <script src="js/card-reference.js"></script>
 <script src="js/data.js"></script>
@@ -1112,7 +1238,15 @@ function updateAuthStatus(user){
 // Listen for Firebase auth state changes
 document.addEventListener('fbAuthStateChanged',function(e){
   updateAuthStatus(e.detail.user);
+  window._fbConsent=null;
   if(e.detail.user){
+    // Dec 22 (parent accounts step 1): the account's data is loaded only once a parent's
+    // consent is granted; otherwise the Check your email screen shows (js/consent.js).
+    consentOnSignIn(e.detail.user).then(function(ok){if(ok) fbAfterSignIn(e.detail.user);});
+  }
+});
+function fbAfterSignIn(user){
+  if(user){
     // User signed in — load profile from Firestore and apply it
     fbLoadProfile().then(function(r){
       if(r.success&&r.data){
@@ -1165,7 +1299,7 @@ document.addEventListener('fbAuthStateChanged',function(e){
       }
     });
   }
-});
+}
 
 // ── Apply saved theme on load (light is default) ──
 (function(){
