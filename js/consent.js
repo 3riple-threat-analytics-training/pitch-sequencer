@@ -1,4 +1,4 @@
-// ── Parent accounts (COPPA), step 1 — Dec 22, 2026 ──
+// ── Parent accounts (COPPA): step 1 Dec 22, 2026; step 1b (Start over password) Dec 30 ──
 // A parent creates the account and agrees to the parent notice. The account stays 'pending'
 // (nothing is loaded from or saved to the cloud) until the parent confirms by email (steps 2-3).
 // Design: parent-accounts-design.md in the Project.
@@ -81,6 +81,7 @@ async function consentOnSignIn(user){
 function showCheckEmail(email,note){
   psEl('ps-check-email').textContent=email||'your email address';
   psEl('ps-check-note').textContent=note||'';
+  psEl('ps-reauth').style.display='none';
   psEl('ps-check-overlay').style.display='flex';
 }
 function hideCheckEmail(){psEl('ps-check-overlay').style.display='none';}
@@ -103,20 +104,72 @@ async function consentSignOut(){
   if(typeof updateAuthStatus==='function') updateAuthStatus(null);
 }
 // "Wrong email? Start over": deletes the unconfirmed account (its record and its sign-in).
+// Firebase lets an account delete itself only soon after signing in, so after a few minutes the
+// account's password is asked for first (Dec 30, step 1b). Nothing is deleted until that works.
+const PS_RECENT_MS=4*60*1000;
+function psSignedInRecently(user){
+  const t=Date.parse((user.metadata&&user.metadata.lastSignInTime)||'');
+  return !!t&&Date.now()-t<PS_RECENT_MS;
+}
 async function consentStartOver(){
   const user=fbCurrentUser();
   if(!user){hideCheckEmail();openParentSignup();return;}
   if(window._fbConsent==='granted') return;
+  if(!psSignedInRecently(user)){psShowReauth();return;}
+  await psDeleteUnconfirmed(user);
+}
+function psShowReauth(){
+  psEl('ps-reauth-pass').value='';
+  psEl('ps-check-note').textContent='';
+  psEl('ps-reauth').style.display='flex';
+}
+function psHideReauth(){psEl('ps-reauth').style.display='none';}
+async function consentStartOverWithPassword(){
+  const user=fbCurrentUser();
+  if(!user){psHideReauth();hideCheckEmail();openParentSignup();return;}
+  const pass=psEl('ps-reauth-pass').value;
+  if(!pass){psEl('ps-check-note').textContent='Please enter the password.';return;}
+  const btn=psEl('ps-reauth-btn');
+  btn.disabled=true;
   try{
-    await window._fbFns.deleteDoc(
-      window._fbFns.doc(window._fbDb,'users',user.uid,'data','consent'));
-    await window._fbFns.deleteUser(user);
+    const f=window._fbFns;
+    await f.reauthenticateWithCredential(user,f.EmailAuthProvider.credential(user.email,pass));
   }catch(e){
-    psEl('ps-check-note').textContent='Could not start over ('+(e.message||e)
-      +'). Sign out, sign in again, then tap Start over.';
+    btn.disabled=false;
+    const code=(e&&e.code)||'';
+    psEl('ps-check-note').textContent=(code==='auth/wrong-password'||
+      code==='auth/invalid-credential'||code==='auth/invalid-login-credentials')
+      ?'That password isn\'t right. Nothing was deleted.'
+      :'Could not check the password ('+((e&&e.message)||e)+'). Nothing was deleted.';
+    return;
+  }
+  btn.disabled=false;
+  psHideReauth();
+  await psDeleteUnconfirmed(user);
+}
+// Deletes the record, then the sign-in. If the sign-in can't be deleted, the record is put back,
+// so the account is never left without one (the 14-day cleanup looks for records).
+async function psDeleteUnconfirmed(user){
+  const f=window._fbFns;
+  const ref=f.doc(window._fbDb,'users',user.uid,'data','consent');
+  try{
+    await f.deleteDoc(ref);
+  }catch(e){
+    psEl('ps-check-note').textContent='Could not start over ('+((e&&e.message)||e)
+      +'). Nothing was deleted.';
+    return;
+  }
+  try{
+    await f.deleteUser(user);
+  }catch(e){
+    await fbCreateConsentPending(user);
+    psEl('ps-check-note').textContent='Could not start over ('+((e&&e.message)||e)
+      +'). Please try again.';
+    if(e&&e.code==='auth/requires-recent-login') psShowReauth();
     return;
   }
   window._fbConsent=null;
+  psHideReauth();
   hideCheckEmail();
   if(typeof updateAuthStatus==='function') updateAuthStatus(null);
   openParentSignup();

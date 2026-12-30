@@ -921,6 +921,28 @@ STEP FWD ▶▶</button>
       border-radius:6px;padding:8px 10px;background:#0d1520;">Until you confirm, nothing is
       saved to the account. Your trial games stay on this device.</div>
     <div id="ps-check-note" style="font-size:9px;line-height:1.5;color:#f8c471;"></div>
+    <!-- Dec 30 (step 1b): Start over asks for the password when the sign-in isn't recent -->
+    <div id="ps-reauth" style="display:none;border:1px solid #f8c471;border-radius:6px;
+      padding:10px;background:#0d1520;flex-direction:column;gap:8px;">
+      <div style="font-size:10px;line-height:1.5;color:#f8c471;">To start over, enter this
+        account's password. This deletes the account so you can sign up again with the right
+        email.</div>
+      <input type="password" id="ps-reauth-pass" placeholder="Password"
+        autocomplete="current-password"
+        style="padding:8px 10px;border-radius:6px;border:0.5px solid #1e3a5c;
+        background:#0a1520;color:#e8f4fd;font-family:'DM Mono',monospace;
+        font-size:11px;outline:none;width:100%;box-sizing:border-box;">
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button id="ps-reauth-btn" onclick="consentStartOverWithPassword()"
+          style="flex:1;padding:8px;border-radius:6px;border:none;background:#06b6d4;
+          color:#fff;font-family:'Bebas Neue',sans-serif;font-size:14px;letter-spacing:2px;
+          cursor:pointer;">START OVER</button>
+        <button onclick="psHideReauth()"
+          style="background:transparent;border:none;color:#5a8aaa;
+          font-family:'DM Mono',monospace;font-size:9px;cursor:pointer;
+          text-decoration:underline;">Cancel</button>
+      </div>
+    </div>
     <button onclick="consentCheckAgain()"
       style="padding:10px;border-radius:6px;border:0.5px solid #06b6d4;background:transparent;
       color:#06b6d4;font-family:'Bebas Neue',sans-serif;font-size:15px;letter-spacing:2px;
@@ -1036,7 +1058,8 @@ STEP FWD ▶▶</button>
   import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js';
   import { getFirestore, doc, setDoc, getDoc, collection, addDoc, getDocs, query, orderBy } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
   // Dec 22 (parent accounts): for "Wrong email? Start over"
-  import { deleteUser } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js';
+  import { deleteUser, reauthenticateWithCredential, EmailAuthProvider }
+    from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js';
   import { deleteDoc } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
 
   const firebaseConfig = {
@@ -1061,7 +1084,7 @@ STEP FWD ▶▶</button>
     signOut,
     onAuthStateChanged,
     doc,setDoc,getDoc,collection,addDoc,getDocs,query,orderBy,
-    deleteUser,deleteDoc
+    deleteUser,deleteDoc,reauthenticateWithCredential,EmailAuthProvider
   };
 
   // Listen for auth state changes

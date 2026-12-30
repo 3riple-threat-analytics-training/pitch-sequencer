@@ -1,0 +1,37 @@
+// COPY of the live Firestore rules (Firebase console → Firestore → Rules), published
+// Dec 29, 2026 (parent accounts step 3). Editing this file changes nothing: publish changes in
+// the console, then update this copy in the same commit.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Parent accounts step 3 (Dec 29, 2026). Design: parent-accounts-design.md.
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+    function hasConsent(userId) {
+      let c = /databases/$(database)/documents/users/$(userId)/data/consent;
+      return exists(c) && get(c).data.status == 'granted';
+    }
+    // The consent record: the app may create it only as 'pending' and never change it (only the
+    // email script, as the project's Owner, sets 'granted'); "Start over" deletes it.
+    match /users/{userId}/data/consent {
+      allow read, delete: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && request.resource.data.keys().hasOnly(['status', 'email', 'noticeVersion', 'createdAt'])
+        && request.resource.data.status == 'pending'
+        && request.resource.data.email == request.auth.token.email;
+      allow update: if false;
+    }
+    // Profile, plans, roster: read and delete always; written only after consent.
+    match /users/{userId}/data/{docId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId) && docId != 'consent' && hasConsent(userId);
+    }
+    // Game history: the same.
+    match /users/{userId}/gameHistory/{gameId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId) && hasConsent(userId);
+    }
+    // consentAdmin and everything else: closed to the app (the script isn't limited by rules).
+  }
+}
